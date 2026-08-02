@@ -52,7 +52,7 @@ public class AboutDialog extends Dialog {
 		this.findViewById(btid).setOnClickListener(new View.OnClickListener() {
 			
 			public void onClick(View v) {
-				Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://bt.happygoatstudios.com/"));
+				Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://btp.innovateanyway.com/"));
 				AboutDialog.this.getContext().startActivity(web_help);
 			}
 		});

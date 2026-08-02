@@ -101,7 +101,7 @@ public class BetterAliasSelectionDialog extends PluginFilterSelectionDialog impl
 	
 	@Override
 	public void onHelp() {
-		Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://bt.happygoatstudios.com/?view=aliases"));
+		Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://btp.innovateanyway.com/?view=aliases"));
 		this.getContext().startActivity(web_help);
 		//Log.e("Error","Alias editor Help pressed.");
 	}

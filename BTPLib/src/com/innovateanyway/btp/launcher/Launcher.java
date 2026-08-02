@@ -273,7 +273,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 //							});
 //							URL url2 = null;
 //							try {
-//								url2 = new URL("http://bt.happygoatstudios.com/test/version");
+//								url2 = new URL("http://btp.innovateanyway.com/test/version");
 //							} catch (MalformedURLException e1) {
 //								// TODO Auto-generated catch block
 //								e1.printStackTrace();
@@ -600,7 +600,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 	private class helpClickedListener implements View.OnClickListener {
 
 		public void onClick(View v) {
-			Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://bt.happygoatstudios.com/"));
+			Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://btp.innovateanyway.com/"));
 			startActivity(web_help);
 		}
 		
@@ -1715,7 +1715,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 //				}
 				/*URL updateSize;
 				try {
-					updateSize = new URL("http://bt.happygoatstudios.com/test/size");
+					updateSize = new URL("http://btp.innovateanyway.com/test/size");
 				} catch (MalformedURLException e) {
 					// TODO Auto-generated catch block
 					e.printStackTrace();
@@ -1803,7 +1803,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 			
 			URL url2 = null;
 			try {
-				url2 = new URL("http://bt.happygoatstudios.com/test/version");
+				url2 = new URL("http://btp.innovateanyway.com/test/version");
 			} catch (MalformedURLException e1) {
 				// TODO Auto-generated catch block
 				e1.printStackTrace();
@@ -1874,7 +1874,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 			
 			URL url = null;
 			try {
-				url = new URL("http://bt.happygoatstudios.com/test/TestPackage.apk");
+				url = new URL("http://btp.innovateanyway.com/test/TestPackage.apk");
 				
 				HttpURLConnection c = (HttpURLConnection) url.openConnection();
 				
@@ -1952,7 +1952,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 			
 			URL url2 = null;
 			try {
-				url2 = new URL("http://bt.happygoatstudios.com/test/version");
+				url2 = new URL("http://btp.innovateanyway.com/test/version");
 			} catch (MalformedURLException e1) {
 				// TODO Auto-generated catch block
 				e1.printStackTrace();

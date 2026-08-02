@@ -102,7 +102,7 @@ public class BetterTriggerSelectionDialog extends PluginFilterSelectionDialog im
 	
 	@Override
 	public void onHelp() {
-		Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://bt.happygoatstudios.com/?view=triggers"));
+		Intent web_help = new Intent(Intent.ACTION_VIEW,Uri.parse("http://btp.innovateanyway.com/?view=triggers"));
 		this.getContext().startActivity(web_help);
 		//Log.e("Error","Help pressed.");
 	}
