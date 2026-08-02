@@ -32,8 +32,11 @@ android {
 			resources.srcDirs = ['test']
 		}
 		androidTest {
+			manifest.srcFile 'androidTest/AndroidManifest.xml'
 			java.srcDirs = ['androidTest']
 			resources.srcDirs = ['androidTest']
+			resources.exclude '**/res/**', 'AndroidManifest.xml'
+			res.srcDirs = ['androidTest/res']
 		}
 	}
 

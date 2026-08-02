@@ -356,6 +356,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	
 	/** Main tracker for plugins, generic ordered list of plugins in the order they were loaded. */
 	private ArrayList<Plugin> mPlugins = null;
+
+	/** Guards mSettings/mPlugins/mPluginMap/mLinkMap against concurrent access from Binder pool
+	 * threads (e.g. saveSettings()) and this Connection's own handler thread (reloadSettings()/
+	 * resetSettings()/plugin add-remove), which would otherwise race and can corrupt saved XML. */
+	private final Object mSettingsLock = new Object();
 	
 	/** Global map for handling the capture transformation for triggers and aliases. */
 	private HashMap<String, String> mCaptureMap = new HashMap<String, String>();
@@ -900,7 +905,7 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param summary A holder string fo what happened during the internal loading process.
 	 */
 	private void loadPlugins(final ArrayList<Plugin> tmpPlugs, final String summary) {
-		
+
 		HashMap<String, TextTree> bufferSaves = new HashMap<String, TextTree>();
 		
 		TextTree buffer = null;
@@ -953,7 +958,7 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 			
 			p.pushOptionsToLua();
 		}
-		
+
 		if (mSettings.getDirections().size() == 0) {
 			HashMap<String, DirectionData> tmp = new HashMap<String, DirectionData>();
 			tmp.put("n", new DirectionData("n", "n"));
@@ -1033,7 +1038,6 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 		
 		buildSettingsPage();
 		mService.reloadWindows();
-		
 	}
 	
 	/** Work horse function to rebuild the trigger system.
@@ -2121,22 +2125,24 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The script body.
 	 */
 	public final String getScript(final String plugin, final String name) {
-		for (Plugin p : mPlugins) {
-			if (p.getSettings().getName().equals(plugin)) {
-				if (p.getSettings().getScripts().containsKey(name)) {
-					ScriptData d = p.getSettings().getScripts().get(name);
-					return d.getData();
-				} else {
-					return "";
+		synchronized (mSettingsLock) {
+			for (Plugin p : mPlugins) {
+				if (p.getSettings().getName().equals(plugin)) {
+					if (p.getSettings().getScripts().containsKey(name)) {
+						ScriptData d = p.getSettings().getScripts().get(name);
+						return d.getData();
+					} else {
+						return "";
+					}
 				}
 			}
-		}
-		
-		if (mSettings.getSettings().getScripts().containsKey(name)) {
-			ScriptData d = mSettings.getSettings().getScripts().get(name);
-			return d.getData();
-		} else {
-			return "";
+
+			if (mSettings.getSettings().getScripts().containsKey(name)) {
+				ScriptData d = mSettings.getSettings().getScripts().get(name);
+				return d.getData();
+			} else {
+				return "";
+			}
 		}
 	}
 
@@ -2203,7 +2209,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return the triggers for the main connection settings.
 	 */
 	public final HashMap<String, TriggerData> getTriggers() {
-		return mSettings.getSettings().getTriggers();
+		synchronized (mSettingsLock) {
+			return mSettings.getSettings().getTriggers();
+		}
 	}
 
 	/** Helper function to get the triggers for a given plugin.
@@ -2212,11 +2220,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The triggers of the given plugin, null if <b>name</b> does not correspond to a loaded plugin.
 	 */
 	public final HashMap<String, TriggerData> getPluginTriggers(final String name) {
-		Plugin p = mPluginMap.get(name);
-		if (p != null) {
-			return p.getSettings().getTriggers();
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(name);
+			if (p != null) {
+				return p.getSettings().getTriggers();
+			} else {
+				return null;
+			}
 		}
 	}
 
@@ -2225,7 +2235,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param data The trigger to add.
 	 */
 	public final void addTrigger(final TriggerData data) {
-		mSettings.addTrigger(data);
+		synchronized (mSettingsLock) {
+			mSettings.addTrigger(data);
+		}
 	}
 
 	/** Updates a trigger in the main settings plugin.
@@ -2234,7 +2246,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param to New trigger.
 	 */
 	public final void updateTrigger(final TriggerData from, final TriggerData to) {
-		mSettings.updateTrigger(from, to);
+		synchronized (mSettingsLock) {
+			mSettings.updateTrigger(from, to);
+		}
 	}
 
 	/** Updates a trigger in the target plugin.
@@ -2245,9 +2259,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 */
 	public final void updatePluginTrigger(final String selectedPlugin, final TriggerData from,
 			final TriggerData to) {
-		Plugin p = mPluginMap.get(selectedPlugin);
-		if (p != null) {
-			p.updateTrigger(from, to);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(selectedPlugin);
+			if (p != null) {
+				p.updateTrigger(from, to);
+			}
 		}
 	}
 
@@ -2257,9 +2273,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param data The new trigger.
 	 */
 	public final void newPluginTrigger(final String selectedPlugin, final TriggerData data) {
-		Plugin p = mPluginMap.get(selectedPlugin);
-		if (p != null) {
-			p.addTrigger(data);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(selectedPlugin);
+			if (p != null) {
+				p.addTrigger(data);
+			}
 		}
 	}
 
@@ -2270,11 +2288,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The trigger, <b>null</b> if it does not exist.
 	 */
 	public final TriggerData getPluginTrigger(final String selectedPlugin, final String pattern) {
-		Plugin p = mPluginMap.get(selectedPlugin);
-		if (p != null) {
-			return p.getSettings().getTriggers().get(pattern);
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(selectedPlugin);
+			if (p != null) {
+				return p.getSettings().getTriggers().get(pattern);
+			} else {
+				return null;
+			}
 		}
 	}
 
@@ -2284,7 +2304,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The trigger, <b>null</b> if it does not exist.
 	 */
 	public final TriggerData getTrigger(final String pattern) {
-		return mSettings.getSettings().getTriggers().get(pattern);
+		synchronized (mSettingsLock) {
+			return mSettings.getSettings().getTriggers().get(pattern);
+		}
 	}
 
 	/** Sets the enabled state of a trigger in the target plugin.
@@ -2295,13 +2317,15 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 */
 	public final void setPluginTriggerEnabled(final String selectedPlugin, final boolean enabled,
 			final String key) {
-		Plugin p = mPluginMap.get(selectedPlugin);
-		if (p != null) {
-			TriggerData data = p.getSettings().getTriggers().get(key);
-			if (data != null) {
-				data.setEnabled(enabled);
-				p.getSettings().setDirty(true);
-				buildTriggerSystem();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(selectedPlugin);
+			if (p != null) {
+				TriggerData data = p.getSettings().getTriggers().get(key);
+				if (data != null) {
+					data.setEnabled(enabled);
+					p.getSettings().setDirty(true);
+					buildTriggerSystem();
+				}
 			}
 		}
 	}
@@ -2312,10 +2336,12 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key Name of the trigger to affect.
 	 */
 	public final void setTriggerEnabled(final boolean enabled, final String key) {
-		TriggerData data = mSettings.getSettings().getTriggers().get(key);
-		if (data != null) {
-			data.setEnabled(enabled);
-			buildTriggerSystem();
+		synchronized (mSettingsLock) {
+			TriggerData data = mSettings.getSettings().getTriggers().get(key);
+			if (data != null) {
+				data.setEnabled(enabled);
+				buildTriggerSystem();
+			}
 		}
 	}
 
@@ -2325,13 +2351,15 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param which Name of the trigger to remove.
 	 */
 	public final void deletePluginTrigger(final String selectedPlugin, final String which) {
-		Plugin p = mPluginMap.get(selectedPlugin);
-		if (p != null) {
-			p.getSettings().getTriggers().remove(which);
-			p.getSettings().setDirty(true);
-			p.sortTriggers();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(selectedPlugin);
+			if (p != null) {
+				p.getSettings().getTriggers().remove(which);
+				p.getSettings().setDirty(true);
+				p.sortTriggers();
+			}
+			buildTriggerSystem();
 		}
-		buildTriggerSystem();
 	}
 
 	/** Removes a trigger from the main settings plugin.
@@ -2339,9 +2367,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param which Name of the trigger to remove.
 	 */
 	public final void deleteTrigger(final String which) {
-		mSettings.getSettings().getTriggers().remove(which);
-		mSettings.sortTriggers();
-		buildTriggerSystem();
+		synchronized (mSettingsLock) {
+			mSettings.getSettings().getTriggers().remove(which);
+			mSettings.sortTriggers();
+			buildTriggerSystem();
+		}
 	}
 
 	/** Sets the aliases for the main settings plugin. This comes from the foreground window in one glob.
@@ -2349,8 +2379,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param map The new alias map (HashMap<String, AliasData>).
 	 */
 	public final void setAliases(final HashMap<String, AliasData> map) {
-		mSettings.getSettings().setAliases(map);
-		mSettings.buildAliases();
+		synchronized (mSettingsLock) {
+			mSettings.getSettings().setAliases(map);
+			mSettings.buildAliases();
+		}
 	}
 	
 	/** Sets the aliases for a given plugin. This comes from the foreground window in one glob.
@@ -2359,11 +2391,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param map The new alias map (HashMap<String, AliasData>)
 	 */
 	public final void setPluginAliases(final String plugin, final HashMap<String, AliasData> map) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.getSettings().setAliases(map);
-			p.getSettings().setDirty(true);
-			p.buildAliases();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.getSettings().setAliases(map);
+				p.getSettings().setDirty(true);
+				p.buildAliases();
+			}
 		}
 	}
 	
@@ -2374,11 +2408,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The AliasData associated with <b>key</b>.
 	 */
 	public final AliasData getPluginAlias(final String plugin, final String key) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			return p.getSettings().getAliases().get(key);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				return p.getSettings().getAliases().get(key);
+			}
+			return null;
 		}
-		return null;
 	}
 	
 	/** Gets an alias from the main settings plugin.
@@ -2387,7 +2423,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The AliasData associated with <b>key</b>
 	 */
 	public final AliasData getAlias(final String key) {
-		return mSettings.getSettings().getAliases().get(key);
+		synchronized (mSettingsLock) {
+			return mSettings.getSettings().getAliases().get(key);
+		}
 	}
 	
 	/** Removes an alias form the main settings plugin.
@@ -2395,7 +2433,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key The pre part of the alias to delete.
 	 */
 	public final void deleteAlias(final String key) {
-		mSettings.getSettings().getAliases().remove(key);
+		synchronized (mSettingsLock) {
+			mSettings.getSettings().getAliases().remove(key);
+		}
 	}
 	
 	/** Removes an alias from the target plugin.
@@ -2404,9 +2444,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key The pre part of the alias to remove.
 	 */
 	public final void deletePluginAlias(final String plugin, final String key) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.getSettings().getAliases().remove(key);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.getSettings().getAliases().remove(key);
+			}
 		}
 	}
 	
@@ -2415,7 +2457,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The alais map for the main settings plugin.
 	 */
 	public final HashMap<String, AliasData> getAliases() {
-		return mSettings.getSettings().getAliases();
+		synchronized (mSettingsLock) {
+			return mSettings.getSettings().getAliases();
+		}
 	}
 	
 	/** Gets the alias map for a target plugin.
@@ -2424,11 +2468,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The alias map for <b>plugin</b>.
 	 */
 	public final HashMap<String, AliasData> getPluginAliases(final String plugin) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			return p.getSettings().getAliases();
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				return p.getSettings().getAliases();
+			} else {
+				return null;
+			}
 		}
 	}
 	
@@ -2452,13 +2498,15 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key The pre part of the alias to affect.
 	 */
 	public final void setPluginAliasEnabled(final String plugin, final boolean enabled, final String key) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			AliasData data = p.getSettings().getAliases().get(key);
-			if (data != null) {
-				data.setEnabled(enabled);
-				p.getSettings().setDirty(true);
-				p.buildAliases();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				AliasData data = p.getSettings().getAliases().get(key);
+				if (data != null) {
+					data.setEnabled(enabled);
+					p.getSettings().setDirty(true);
+					p.buildAliases();
+				}
 			}
 		}
 	}
@@ -2469,10 +2517,12 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key The pre part of the alias to affect.
 	 */
 	public final void setAliasEnabled(final boolean enabled, final String key) {
-		AliasData data = mSettings.getSettings().getAliases().get(key);
-		if (data != null) {
-			data.setEnabled(enabled);
-			mSettings.buildAliases();
+		synchronized (mSettingsLock) {
+			AliasData data = mSettings.getSettings().getAliases().get(key);
+			if (data != null) {
+				data.setEnabled(enabled);
+				mSettings.buildAliases();
+			}
 		}
 	}
 
@@ -2529,9 +2579,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param name Name of the timer to remove.
 	 */
 	public final void deletePluginTimer(final String plugin, final String name) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.getSettings().getTimers().remove(name);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.getSettings().getTimers().remove(name);
+			}
 		}
 	}
 
@@ -2541,7 +2593,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The timer associated with <b>name</b>.
 	 */
 	public final TimerData getTimer(final String name) {
-		return mSettings.getSettings().getTimers().get(name);
+		synchronized (mSettingsLock) {
+			return mSettings.getSettings().getTimers().get(name);
+		}
 	}
 
 	/** Removes a timer from the main settings plugin.
@@ -2549,7 +2603,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param name Name of the trigger to remove.
 	 */
 	public final void deleteTimer(final String name) {
-		mSettings.getSettings().getTimers().remove(name);
+		synchronized (mSettingsLock) {
+			mSettings.getSettings().getTimers().remove(name);
+		}
 	}
 
 	/** Gets a timer from the target plugin.
@@ -2559,11 +2615,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The trigger associated with <b>name</b>.
 	 */
 	public final TimerData getPluginTimer(final String plugin, final String name) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			return p.getSettings().getTimers().get(name);
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				return p.getSettings().getTimers().get(name);
+			} else {
+				return null;
+			}
 		}
 	}
 
@@ -2573,11 +2631,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param newtimer New timer data.
 	 */
 	public final void addPluginTimer(final String plugin, final TimerData newtimer) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			newtimer.setRemainingTime(newtimer.getSeconds());
-			p.getSettings().getTimers().put(newtimer.getName(), newtimer);
-			p.getSettings().setDirty(true);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				newtimer.setRemainingTime(newtimer.getSeconds());
+				p.getSettings().getTimers().put(newtimer.getName(), newtimer);
+				p.getSettings().setDirty(true);
+			}
 		}
 	}
 
@@ -2589,13 +2649,14 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 */
 	public final void updatePluginTimer(final String plugin, final TimerData old,
 		final TimerData newtimer) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.getSettings().getTimers().remove(old.getName());				
-			p.getSettings().getTimers().put(newtimer.getName(), newtimer);
-			p.getSettings().setDirty(true);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.getSettings().getTimers().remove(old.getName());
+				p.getSettings().getTimers().put(newtimer.getName(), newtimer);
+				p.getSettings().setDirty(true);
+			}
 		}
-		
 	}
 
 	/** Updates a timer in the main settings plugin.
@@ -2604,8 +2665,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param newtimer New timer data.
 	 */
 	public final void updateTimer(final TimerData old, final TimerData newtimer) {
-		mSettings.getSettings().getTimers().remove(old.getName());
-		mSettings.getSettings().getTimers().put(newtimer.getName(), newtimer);
+		synchronized (mSettingsLock) {
+			mSettings.getSettings().getTimers().remove(old.getName());
+			mSettings.getSettings().getTimers().put(newtimer.getName(), newtimer);
+		}
 	}
 
 	/** Gets the timer map for the main settings plugin.
@@ -2613,8 +2676,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The timer map.
 	 */
 	public final HashMap<String, TimerData> getTimers() {
-		mSettings.updateTimerProgress();
-		return mSettings.getSettings().getTimers();
+		synchronized (mSettingsLock) {
+			mSettings.updateTimerProgress();
+			return mSettings.getSettings().getTimers();
+		}
 	}
 
 	/** Gets the timer map for a target plugin.
@@ -2623,12 +2688,14 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The tier map.
 	 */
 	public final HashMap<String, TimerData> getPluginTimers(final String plugin) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.updateTimerProgress();
-			return p.getSettings().getTimers();
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.updateTimerProgress();
+				return p.getSettings().getTimers();
+			} else {
+				return null;
+			}
 		}
 	}
 
@@ -2637,9 +2704,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param newtimer New timer to add.
 	 */
 	public final void addTimer(final TimerData newtimer) {
-		newtimer.setRemainingTime(newtimer.getSeconds());
-		mSettings.getSettings().getTimers().put(newtimer.getName(), newtimer);
-		mSettings.getSettings().setDirty(true);
+		synchronized (mSettingsLock) {
+			newtimer.setRemainingTime(newtimer.getSeconds());
+			mSettings.getSettings().getTimers().put(newtimer.getName(), newtimer);
+			mSettings.getSettings().setDirty(true);
+		}
 	}
 
 	/** Helper method to see if the window is currently being shown.
@@ -2671,7 +2740,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key Name of the timer to start.
 	 */
 	public final void playTimer(final String key) {
-		mSettings.startTimer(key);
+		synchronized (mSettingsLock) {
+			mSettings.startTimer(key);
+		}
 	}
 	
 	/** Starts a timer in the target plugin.
@@ -2680,9 +2751,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param timer Name of the timer to start.
 	 */
 	public final void playPluginTimer(final String plugin, final String timer) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.startTimer(timer);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.startTimer(timer);
+			}
 		}
 	}
 	
@@ -2691,7 +2764,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key Name of the plugin to pause.
 	 */
 	public final void pauseTimer(final String key) {
-		mSettings.pauseTimer(key);
+		synchronized (mSettingsLock) {
+			mSettings.pauseTimer(key);
+		}
 	}
 	
 	/** Pauses a timer in the target plugin.
@@ -2700,9 +2775,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param timer Name of the timer to pause.
 	 */
 	public final void pausePluginTimer(final String plugin, final String timer) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.pauseTimer(timer);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.pauseTimer(timer);
+			}
 		}
 	}
 	
@@ -2711,7 +2788,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key Name of the timer to stop.
 	 */
 	public final void stopTimer(final String key) {
-		mSettings.stopTimer(key);
+		synchronized (mSettingsLock) {
+			mSettings.stopTimer(key);
+		}
 	}
 	
 	/** Stops a timer in the target plugin.
@@ -2720,9 +2799,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param key Name of the timer to stop.
 	 */
 	public final void stopPluginTimer(final String plugin, final String key) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.stopTimer(key);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.stopTimer(key);
+			}
 		}
 	}
 
@@ -2731,10 +2812,12 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The settings for the main settings plugin.
 	 */
 	public final SettingsGroup getSettings() {
-		if (mSettings == null) {
-			return new SettingsGroup();
+		synchronized (mSettingsLock) {
+			if (mSettings == null) {
+				return new SettingsGroup();
+			}
+			return mSettings.getSettings().getOptions();
 		}
-		return mSettings.getSettings().getOptions();
 	}
 	
 	/** Gets the settings object for a target plugin.
@@ -2743,11 +2826,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The settings for the target plugin. Returns null if <b>name</b> is not a loaded plugin.
 	 */
 	public final SettingsGroup getPluginSettings(final String plugin) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			return p.getSettings().getOptions();
-		} else {
-			return null;
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				return p.getSettings().getOptions();
+			} else {
+				return null;
+			}
 		}
 	}
 
@@ -2757,7 +2842,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value new value for setting <b>key</b>
 	 */
 	public final void updateBooleanSetting(final String key, final boolean value) {
-		mSettings.updateBooleanSetting(key, value);
+		synchronized (mSettingsLock) {
+			mSettings.updateBooleanSetting(key, value);
+		}
 	}
 	
 	/** Updates a boolean setting in the target plugin.
@@ -2767,9 +2854,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updatePluginBooleanSetting(final String plugin, final String key, final boolean value) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.updateBooleanSetting(key, value);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.updateBooleanSetting(key, value);
+			}
 		}
 	}
 	
@@ -2779,7 +2868,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updateStringSetting(final String key, final String value) {
-		mSettings.updateStringSetting(key, value);
+		synchronized (mSettingsLock) {
+			mSettings.updateStringSetting(key, value);
+		}
 	}
 	
 	/** Updates a string setting in the target plugin.
@@ -2789,9 +2880,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updatePluginStringSetting(final String plugin, final String key, final String value) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.updateStringSetting(key, value);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.updateStringSetting(key, value);
+			}
 		}
 	}
 	
@@ -2801,7 +2894,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updateIntegerSetting(final String key, final int value) {
-		mSettings.updateIntegerSetting(key, value);
+		synchronized (mSettingsLock) {
+			mSettings.updateIntegerSetting(key, value);
+		}
 	}
 	
 	/** Updates an integer setting in the target plugin.
@@ -2811,9 +2906,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updatePluginIntegerSetting(final String plugin, final String key, final int value) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.updateIntegerSetting(key, value);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.updateIntegerSetting(key, value);
+			}
 		}
 	}
 	
@@ -2823,7 +2920,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updateFloatSetting(final String key, final float value) {
-		mSettings.updateFloatSetting(key, value);
+		synchronized (mSettingsLock) {
+			mSettings.updateFloatSetting(key, value);
+		}
 	}
 	
 	/** Updates a float setting in the target plugin.
@@ -2833,9 +2932,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value the value to use.
 	 */
 	public final void updatePluginFloatSetting(final String plugin, final String key, final float value) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.updateFloatSetting(key, value);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.updateFloatSetting(key, value);
+			}
 		}
 	}
 	
@@ -2974,15 +3075,19 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param value New value for setting.
 	 */
 	private void doSetGMCPSupports(final String value) {
-		mProcessor.setGMCPSupports(value);
+		if (mProcessor != null) {
+			mProcessor.setGMCPSupports(value);
+		}
 	}
 
 	/** Implementation of the use gmcp settings handler.
-	 * 
+	 *
 	 * @param value New value for setting.
 	 */
 	private void doSetUseGMCP(final Boolean value) {
-		mProcessor.setUseGMCP(value);
+		if (mProcessor != null) {
+			mProcessor.setUseGMCP(value);
+		}
 	}
 
 	/** Implementation of the auto reconnect attempt limit settings handler.
@@ -3295,23 +3400,21 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param path File name to save to. Must be absolute from the OS root directory.
 	 */
 	public final void exportSettings(final String path) {
+	  synchronized (mSettingsLock) {
 		boolean domessage = false;
 		boolean addextra = false;
 		String filename = path;
 		int state = ContextCompat.checkSelfPermission(mService.getApplicationContext(),Manifest.permission.WRITE_EXTERNAL_STORAGE);
 		boolean external = (state == PackageManager.PERMISSION_GRANTED) ? true : false;
 		File cachedir = this.getContext().getCacheDir();
-		String btdir = "/BTPhoenix";
 		if (!filename.startsWith("/")) {
 			//mod
 			domessage = true;
 			File ext = Environment.getExternalStorageDirectory();
 			String dir = ConfigurationLoader.getConfigurationValue("exportDirectory", mService.getApplicationContext());
 			if(external) {
-				btdir = ext.getAbsolutePath() + "/" + dir + "/";
 				filename = ext.getAbsolutePath() + "/" + dir + "/" + filename;
 			} else {
-				btdir = mService.getApplicationContext().getExternalFilesDir(null).getAbsolutePath();
 				filename = mService.getApplicationContext().getExternalFilesDir(null).getAbsolutePath() + "/" + filename;
 			}
 			mXMLExtensionMatcher.reset(filename);
@@ -3359,8 +3462,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 					//we are in real trouble here.
 				}
 				//need to make sure the directory is created.
-				File makeme = new File(btdir);
-				makeme.mkdirs();
+				File makeme = file.getParentFile();
+				if (makeme != null) {
+					makeme.mkdirs();
+				}
 				//copy the file over to the real path.
 				boolean success = tmpfile.renameTo(file);
 				if(success) {
@@ -3478,8 +3583,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 			}
 			mService.dispatchToast(message, true);
 		}
+	  }
 	}
-	
+
 	/** Access point for the foreground window to initate a custom export action with the provided path.
 	 * 
 	 * @param path Path to save settings to, this must be absolute from the root directory (?)
@@ -3495,8 +3601,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param loadmessage verb for loading(true) or importing(false)
 	 */
 	private void importSettings(final String path, final boolean save, final boolean loadmessage) {
+	  synchronized (mSettingsLock) {
 		shutdownPlugins();
-		
+
 		String verb = null;
 		if (loadmessage) {
 			verb = "Loading";
@@ -3864,8 +3971,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 		if (save) {
 			this.saveMainSettings();
 		}
+	  }
 	}
-	
+
 	/** Entry point to load the internal settings. */
 	private void loadInternalSettings() {
 		Pattern invalidchars = Pattern.compile("\\W");
@@ -3928,7 +4036,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return value of the keep list settings.
 	 */
 	public final boolean isKeepLast() {
-		return (Boolean) ((BooleanOption) mSettings.getSettings().getOptions().findOptionByKey("keep_last")).getValue();
+		synchronized (mSettingsLock) {
+			return (Boolean) ((BooleanOption) mSettings.getSettings().getOptions().findOptionByKey("keep_last")).getValue();
+		}
 	}
 
 	/** Target for the foreground window to check if the full screen settings is set.
@@ -3936,7 +4046,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return the value of the full screen option.
 	 */
 	public final boolean isFullScren() {
-		return (Boolean) ((BooleanOption) mSettings.getSettings().getOptions().findOptionByKey("fullscreen")).getValue();
+		synchronized (mSettingsLock) {
+			return (Boolean) ((BooleanOption) mSettings.getSettings().getOptions().findOptionByKey("fullscreen")).getValue();
+		}
 	}
 
 	/** Getter for mHost.
@@ -4048,9 +4160,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param path The location of the external settings file.
 	 */
 	public final void doAddLink(final String path) {
+	  synchronized (mSettingsLock) {
 		mSettings.getLinks().add(path);
 		saveMainSettings();
 		reloadSettings();
+	  }
 	}
 	
 	/** Entry point for the foreground window to add an external plugin and reload the settings.
@@ -4066,8 +4180,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param plugin The name of the plugin to remove.
 	 */
 	private void doDeletePlugin(final String plugin) {
+	  synchronized (mSettingsLock) {
 		Plugin p = mPluginMap.remove(plugin);
-		
+
 		String remove = null;
 		if (p.getStorageType().equals("EXTERNAL")) {
 			for (String path : mSettings.getLinks()) {
@@ -4076,14 +4191,15 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 				}
 			}
 		}
-		if (remove != null) { 
+		if (remove != null) {
 			mSettings.getLinks().remove(remove);
 			mLinkMap.remove(remove);
 		}
-		
+
 		mPlugins.remove(p);
 		saveMainSettings();
 		reloadSettings();
+	  }
 	}
 	
 	/** Entry poit routine for removing a plugin.
@@ -4100,10 +4216,12 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param enabled Desired state of the plugin.
 	 */
 	public final void setPluginEnabled(final String plugin, final boolean enabled) {
-		Plugin p = mPluginMap.get(plugin);
-		p.setEnabled(enabled);
-		saveMainSettings();
-		reloadSettings();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			p.setEnabled(enabled);
+			saveMainSettings();
+			reloadSettings();
+		}
 	}
 
 	/** Gets the direction data from the main settings plugin.
@@ -4111,7 +4229,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The direction map.
 	 */
 	public final HashMap<String, DirectionData> getDirectionData() {
-		return mSettings.getDirections();
+		synchronized (mSettingsLock) {
+			return mSettings.getDirections();
+		}
 	}
 
 	/** Sets the directio data for the main settings plugin. This is supplied from the foreground window.
@@ -4119,8 +4239,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param data Diretion data wad from to use for the main settings wad.
 	 */
 	public final void setDirectionData(final HashMap<String, DirectionData> data) {
-		mSettings.setDirections(data);
-		mSpeedwalkCommand.setDirections(data);
+		synchronized (mSettingsLock) {
+			mSettings.setDirections(data);
+			mSpeedwalkCommand.setDirections(data);
+		}
 	}
 
 	/** Getter for the title bar height. 
@@ -4147,9 +4269,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	public final boolean isLinkLoaded(final String link) {
 		String foo = Environment.getExternalStorageDirectory() + "/BTPhoenix/";
 		String bar = link.replace(foo, "");
-		
-		boolean ret = mLinkMap.containsKey(bar);
-		return ret;
+
+		synchronized (mSettingsLock) {
+			boolean ret = mLinkMap.containsKey(bar);
+			return ret;
+		}
 	}
 
 	/** Kicks off the loadInternalSettings() routine. */
@@ -4161,12 +4285,14 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	public final void shutdown() {
 		this.saveMainSettings();
 		this.killNetThreads(true);
-		for (Plugin p : mPlugins) {
-			p.shutdown();
-			p = null;
+		synchronized (mSettingsLock) {
+			for (Plugin p : mPlugins) {
+				p.shutdown();
+				p = null;
+			}
+			mSettings.shutdown();
+			mSettings = null;
 		}
-		mSettings.shutdown();
-		mSettings = null;
 		mHandler.removeMessages(MESSAGE_RECONNECT);
 		mHandler = null;
 		mService.removeConnectionNotification(mDisplay);
@@ -4178,8 +4304,10 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The full path of the plugin.
 	 */
 	public final String getPluginPath(final String plugin) {
-		Plugin p = mPluginMap.get(plugin);
-		return p.getFullPath();
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			return p.getFullPath();
+		}
 	}
 
 	/** Entry point for Plugins to send data to the foreground window without trigger parsing.
@@ -4233,7 +4361,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return is it loaded or not.
 	 */
 	public final boolean isPluginInstalled(final String desired) {
-		return mPluginMap.containsKey(desired);
+		synchronized (mSettingsLock) {
+			return mPluginMap.containsKey(desired);
+		}
 	}
 	
 	/** Utility class providing the .timer command. */
@@ -4421,7 +4551,77 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @return The plugin list in loaded order.
 	 */
 	public final ArrayList<Plugin> getPlugins() {
-		return mPlugins;
+		synchronized (mSettingsLock) {
+			return mPlugins;
+		}
+	}
+
+	/** Builds a plugin summary (trigger/alias/timer/script counts + storage type) for all loaded plugins.
+	 *
+	 * @return Map of plugin name to summary string.
+	 */
+	public final HashMap<String, String> getPluginList() {
+		synchronized (mSettingsLock) {
+			HashMap<String, String> list = new HashMap<String, String>();
+			for (Plugin p : mPlugins) {
+				String info = "";
+				info += p.getTriggerCount() + " T, ";
+				info += p.getAliasCount() + " A, ";
+				info += p.getTimerCount() + " C, ";
+				info += p.getScriptCount() + " S, ";
+				info += p.getStorageType();
+				list.put(p.getName(), info);
+			}
+			return list;
+		}
+	}
+
+	/** Gets the names of all loaded plugins that have at least one trigger.
+	 *
+	 * @return List of plugin names.
+	 */
+	public final ArrayList<String> getPluginsWithTriggers() {
+		synchronized (mSettingsLock) {
+			ArrayList<String> list = new ArrayList<String>();
+			for (Plugin p : mPlugins) {
+				if (p.getSettings().getTriggers().size() > 0) {
+					list.add(p.getName());
+				}
+			}
+			return list;
+		}
+	}
+
+	/** Gets the names of all loaded plugins that have at least one alias.
+	 *
+	 * @return List of plugin names.
+	 */
+	public final ArrayList<String> getPluginsWithAliases() {
+		synchronized (mSettingsLock) {
+			ArrayList<String> list = new ArrayList<String>();
+			for (Plugin p : mPlugins) {
+				if (p.getSettings().getAliases().size() > 0) {
+					list.add(p.getName());
+				}
+			}
+			return list;
+		}
+	}
+
+	/** Gets the names of all loaded plugins that have at least one timer.
+	 *
+	 * @return List of plugin names.
+	 */
+	public final ArrayList<String> getPluginsWithTimers() {
+		synchronized (mSettingsLock) {
+			ArrayList<String> list = new ArrayList<String>();
+			for (Plugin p : mPlugins) {
+				if (p.getSettings().getTimers().size() > 0) {
+					list.add(p.getName());
+				}
+			}
+			return list;
+		}
 	}
 	
 	/** Getter for mPump.
@@ -4473,9 +4673,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	}
 
 	public String getPluginOptionValue(String plugin, String key) {
-		Plugin p = mPluginMap.get(plugin);
-		if(p == null) return "Plugin " + plugin + " does not exist.";
-		return p.getOptionValue(key);
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if(p == null) return "Plugin " + plugin + " does not exist.";
+			return p.getOptionValue(key);
+		}
 	}
 	
 }

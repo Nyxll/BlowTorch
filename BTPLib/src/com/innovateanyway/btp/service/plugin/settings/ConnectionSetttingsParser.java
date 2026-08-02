@@ -149,7 +149,7 @@ public class ConnectionSetttingsParser extends PluginParser {
 				DirectionData d = new DirectionData();
 				d.setDirection(a.getValue("","dir"));
 				d.setCommand(a.getValue("","cmd"));
-				
+				d.setReverse(a.getValue("","reverse"));
 				settings.getDirections().put(d.getDirection(), d);
 			}
 			
@@ -305,6 +305,7 @@ public class ConnectionSetttingsParser extends PluginParser {
 			out.startTag("","entry");
 			out.attribute("", "dir", d.getDirection());
 			out.attribute("", "cmd", d.getCommand());
+			out.attribute("", "reverse", d.getReverse());
 			out.endTag("","entry");
 		}
 		out.endTag("", "directions");
@@ -465,7 +466,7 @@ public class ConnectionSetttingsParser extends PluginParser {
 						}
 						break;
 					case gmcp_supports:
-						if(!((String)opt.getValue()).equals("\"char 1\"]")) {
+						if(!((String)opt.getValue()).equals("\"char 1\"")) {
 							dooutput = true;
 						}
 						break;
@@ -483,6 +484,7 @@ public class ConnectionSetttingsParser extends PluginParser {
 						if((Boolean)opt.getValue() != false) {
 							dooutput = true;
 						}
+						break;
 					case auto_reconnect:
 						if((Boolean)opt.getValue() != true) {
 							dooutput = true;

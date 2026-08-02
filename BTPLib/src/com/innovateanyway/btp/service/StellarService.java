@@ -1082,34 +1082,15 @@ public class StellarService extends Service {
 		@SuppressWarnings("rawtypes")
 		@Override
 		public Map getPluginList() throws RemoteException {
-			
 			Connection c = mConnections.get(mConnectionClutch);
-			HashMap<String, String> list = new HashMap<String, String>();
-			
-			for (Plugin p : c.getPlugins()) {
-				String info = "";
-				info += p.getTriggerCount() + " T, ";
-				info += p.getAliasCount() + " A, ";
-				info += p.getTimerCount() + " C, ";
-				info += p.getScriptCount() + " S, ";
-				info += p.getStorageType();
-				list.put(p.getName(), info);
-			}
-			
-			return list;
+			return c.getPluginList();
 		}
-		
+
 		@SuppressWarnings("rawtypes")
 		@Override
 		public List getPluginsWithTriggers() {
-			ArrayList<String> list = new ArrayList<String>();
 			Connection c = mConnections.get(mConnectionClutch);
-			for (Plugin p : c.getPlugins()) {
-				if (p.getSettings().getTriggers().size() > 0) {
-					list.add(p.getName());
-				}
-			}
-			return list;
+			return c.getPluginsWithTriggers();
 		}
 
 		@Override
@@ -1332,27 +1313,15 @@ public class StellarService extends Service {
 		@SuppressWarnings("rawtypes")
 		@Override
 		public List getPluginsWithAliases() {
-			ArrayList<String> list = new ArrayList<String>();
 			Connection c = mConnections.get(mConnectionClutch);
-			for (Plugin p : c.getPlugins()) {
-				if (p.getSettings().getAliases().size() > 0) {
-					list.add(p.getName());
-				}
-			}
-			return list;
+			return c.getPluginsWithAliases();
 		}
 
 		@SuppressWarnings("rawtypes")
 		@Override
 		public List getPluginsWithTimers() throws RemoteException {
-			ArrayList<String> list = new ArrayList<String>();
 			Connection c = mConnections.get(mConnectionClutch);
-			for (Plugin p : c.getPlugins()) {
-				if (p.getSettings().getTimers().size() > 0) {
-					list.add(p.getName());
-				}
-			}
-			return list;
+			return c.getPluginsWithTimers();
 		}
 
 		@Override

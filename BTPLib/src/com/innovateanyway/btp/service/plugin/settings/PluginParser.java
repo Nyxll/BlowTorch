@@ -276,7 +276,11 @@ public class PluginParser extends BasePluginParser {
 				ScriptData d = new ScriptData();
 				d.setName(current_script_name);
 				d.setExecute(current_script_execute);
-				d.setData(body);
+				// The XML serializer's indent-output feature inserts a newline plus indentation
+				// spaces between the CDATA content and the closing tag on write; strip that back
+				// off here so the value round-trips byte-exact instead of gaining trailing
+				// whitespace on every reload.
+				d.setData(body.replaceFirst("\\n[ \\t]*$", ""));
 				tmp.getScripts().put(current_script_name,d);
 			}
 			
