@@ -773,7 +773,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 */
 	protected final void dispatchLuaError(final String message) {
 		try {
-			dispatchNoProcess(message.getBytes(mSettings.getEncoding()));
+			String encoding;
+			synchronized (mSettingsLock) {
+				encoding = mSettings.getEncoding();
+			}
+			dispatchNoProcess(message.getBytes(encoding));
 		} catch (UnsupportedEncodingException e) {
 			e.printStackTrace();
 		}
@@ -1672,18 +1676,19 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	
 	/** Meat of the startup sequence. Starts the net threads after the settings have been loaded. */
 	private void doStartup() {
-	
-		killNetThreads(true);
-		
-		mPump = new DataPumper(mHost, mPort, mHandler);
-		
-		mProcessor = new Processor(mHandler, mSettings.getEncoding(), mService.getApplicationContext());
 
-		initSettings();
+		killNetThreads(true);
+
+		mPump = new DataPumper(mHost, mPort, mHandler);
+
+		synchronized (mSettingsLock) {
+			mProcessor = new Processor(mHandler, mSettings.getEncoding(), mService.getApplicationContext());
+			initSettings();
+			loadGMCPTriggers();
+		}
 		mPump.start();
-		loadGMCPTriggers();
 		mIsConnected = true;
-		
+
 		mService.showConnectionNotification(mDisplay, mHost, mPort);
 	}
 	
@@ -2164,9 +2169,11 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param str The argument to pass to <b>function</b>.
 	 */
 	public final void pluginXcallS(final String plugin, final String function, final String str) {
-		for (Plugin p : mPlugins) {
-			if (p.getName().equals(plugin)) {
-				p.xcallS(function, str);
+		synchronized (mSettingsLock) {
+			for (Plugin p : mPlugins) {
+				if (p.getName().equals(plugin)) {
+					p.xcallS(function, str);
+				}
 			}
 		}
 	}
@@ -4324,11 +4331,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 * @param function Name of the function to call.
 	 */
 	public final void callPluginFunction(final String plugin, final String function) {
-		Plugin p = mPluginMap.get(plugin);
-		if (p != null) {
-			p.callFunction(function);
-		} else {
-			this.dispatchLuaText("\n" + Colorizer.getRedColor() + "No plugin named: " + plugin + Colorizer.getRedColor() + "\n");
+		synchronized (mSettingsLock) {
+			Plugin p = mPluginMap.get(plugin);
+			if (p != null) {
+				p.callFunction(function);
+			} else {
+				this.dispatchLuaText("\n" + Colorizer.getRedColor() + "No plugin named: " + plugin + Colorizer.getRedColor() + "\n");
+			}
 		}
 	}
 

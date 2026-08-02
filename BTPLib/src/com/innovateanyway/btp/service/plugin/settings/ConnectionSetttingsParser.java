@@ -149,7 +149,8 @@ public class ConnectionSetttingsParser extends PluginParser {
 				DirectionData d = new DirectionData();
 				d.setDirection(a.getValue("","dir"));
 				d.setCommand(a.getValue("","cmd"));
-				d.setReverse(a.getValue("","reverse"));
+				String reverse = a.getValue("","reverse");
+				d.setReverse(reverse != null ? reverse : "");
 				settings.getDirections().put(d.getDirection(), d);
 			}
 			

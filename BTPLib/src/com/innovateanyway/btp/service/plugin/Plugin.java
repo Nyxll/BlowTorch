@@ -215,7 +215,7 @@ public class Plugin implements SettingsChangedListener {
 			L.pushString(packagePath);
 			L.setField(-2, "path");
 			
-			L.pushString(mDataDir + "/lib/lib?.so");
+			L.pushString(mContext.getApplicationInfo().nativeLibraryDir + "/lib?.so");
 			L.setField(-2, "cpath");
 			L.pop(1);
 			

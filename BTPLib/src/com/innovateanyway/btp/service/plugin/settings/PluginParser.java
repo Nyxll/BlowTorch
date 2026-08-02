@@ -137,9 +137,10 @@ public class PluginParser extends BasePluginParser {
 					//run this script.
 					LuaState pL = p.getLuaState();
 					String dataDir = null;
+					ApplicationInfo ai = null;
 					mContext = parent.getContext();
 					try {
-						ApplicationInfo ai = mContext.getPackageManager().getApplicationInfo(mContext.getPackageName(), PackageManager.GET_META_DATA);
+						ai = mContext.getPackageManager().getApplicationInfo(mContext.getPackageName(), PackageManager.GET_META_DATA);
 						dataDir = ai.dataDir;
 					} catch (NameNotFoundException e) {
 						// TODO Auto-generated catch block
@@ -164,10 +165,9 @@ public class PluginParser extends BasePluginParser {
 						pL.setField(-2, "path");
 						//L.pop(1);
 						
-						pL.pushString(dataDir + "/lib/lib?.so");
+						pL.pushString(ai.nativeLibraryDir + "/lib?.so");
 						pL.setField(-2, "cpath");
 						pL.pop(1);
-						
 					}
 					
 					pL.getGlobal("debug");
