@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:tools="http://schemas.android.com/tools"
+      android:versionName="2.1.0" android:versionCode="250"
+      android:sharedUserId="com.innovateanyway.btp.user">
+      
+      
+    <application tools:replace="android:theme,android:label" android:icon="@drawable/aard_icon" android:label="Aardwolf RPG" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.Dark.NoActionBar"> >
+        <meta-data android:value="83" android:name="BTPHOENIX_LUA_LIBS_VERSION"/>
+        <activity android:name="com.innovateanyway.btp.aard.AardLauncher"
+                  android:label="Aardwolf RPG"
+                  android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.innovateanyway.btp.launcher.Launcher"
+                  android:label="Aardwolf RPG"
+                  >
+        </activity>
+        <!-- android:windowSoftInputMode="adjustResize" -->
+        <activity android:name="com.innovateanyway.btp.window.MainWindow"
+        		  android:label="Aardwolf RPG"
+        		  android:exported="false"
+			  tools:replace="android:label"
+			  android:windowSoftInputMode="adjustPan|stateHidden"
+                          android:configChanges="orientation|keyboard|keyboardHidden|screenLayout|screenSize"
+                           android:launchMode="singleTask">
+        		  <intent-filter>
+        		  	
+       		  	<action android:name="com.innovateanyway.btp.window.MainWindow.AARDWOLF_CLIENT"/>
+        		  	<category android:name="android.intent.category.DEFAULT"/>
+        		  </intent-filter>
+        </activity>
+
+        <service tools:replace="process" android:name="com.innovateanyway.btp.service.StellarService"
+        		 android:process=":stellar_aardwolf" android:exported="false"
+        		 android:foregroundServiceType="specialUse">
+        		 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Maintains an active MUD/telnet game connection while the app is backgrounded"/>
+        		 <intent-filter>
+
+        		 	<action android:name="com.innovateanyway.btp.service.IStellarService.AARDWOLF_CLIENT"/>
+        		 </intent-filter>
+        </service>
+        		  
+
+    </application>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+</manifest> 

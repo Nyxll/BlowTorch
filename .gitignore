@@ -1,18 +1,18 @@
 gen/
 bin/
-BTLib/gen
-BTLib/bin
-BTLib/obj
-BT_Test/gen
-BT_Test/bin
-BT_Pro/gen
-BT_Pro/bin
-BT_Free/gen
-BT_Free/bin
+BTPLib/gen
+BTPLib/bin
+BTPLib/obj
+BTP_Test/gen
+BTP_Test/bin
+BTP_Pro/gen
+BTP_Pro/bin
+BTP_Free/gen
+BTP_Free/bin
 BTLIB/libs
-BTLib/build
-BT_Free/build
-BT_Aard/build
+BTPLib/build
+BTP_Free/build
+BTP_Aard/build
 build/
 *.o
 *.a
@@ -127,5 +127,5 @@ gradle-app.setting
 # # Work around https://youtrack.jetbrains.com/issue/IDEA-116898
 # gradle/wrapper/gradle-wrapper.properties
 *.DS_Store
-BTLib/key/bt_privatekey.keystore
-BT_Aard/key/signiture_cert
+BTPLib/key/btp_privatekey.keystore
+BTP_Aard/key/signiture_cert

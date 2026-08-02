@@ -1,7 +1,7 @@
 #!/bin/bash
 # Cross-compiles vendored LuaJIT 2.1 (openresty/luajit2) for Android using
 # NDK 28's unified LLVM/clang toolchain, then runs ndk-build for the rest of
-# BTLib's JNI extensions (sqlite3, lsqlite3, luabins, lmarshal, bit).
+# BTPLib's JNI extensions (sqlite3, lsqlite3, luabins, lmarshal, bit).
 #
 # Requires (env vars, or edit the defaults below):
 #   NDK_HOME          - Android NDK root (unified clang toolchain, r19+)
@@ -28,7 +28,7 @@ LUAJIT="LuaJIT-2.1"
 echo "**********************************************"
 echo "********* Cleaning prior builds. *************"
 echo "**********************************************"
-cd BTLib
+cd BTPLib
 rm -f ./jni/luajava/luaconf.h ./jni/luajava/lualib.h ./jni/luajava/luajit.h \
       ./jni/luajava/lua.h ./jni/luajava/lauxlib.h
 rm -f ./jni/luajava/libluajit-*.a ./jni/luajava/libluajit-*.so
@@ -72,24 +72,24 @@ build_one_arch x86_64       x86_64-linux-android-         x86_64-linux-android$N
 build_one_arch armeabi-v7a  armv7a-linux-androideabi-     armv7a-linux-androideabi$NDKAPI-clang "$W64_X86/bin"
 build_one_arch x86          i686-linux-android-           i686-linux-android$NDKAPI-clang       "$W64_X86/bin"
 
-echo "Copying $LUAJIT output to LuaJava jni project in BTLib"
+echo "Copying $LUAJIT output to LuaJava jni project in BTPLib"
 for ABI in arm64-v8a x86_64 armeabi-v7a x86; do
-	cp $LUAJIT/src/libluajit-$ABI.a  BTLib/jni/luajava/libluajit-$ABI.a
-	cp $LUAJIT/src/libluajit-$ABI.so BTLib/jni/luajava/libluajit-$ABI.so
+	cp $LUAJIT/src/libluajit-$ABI.a  BTPLib/jni/luajava/libluajit-$ABI.a
+	cp $LUAJIT/src/libluajit-$ABI.so BTPLib/jni/luajava/libluajit-$ABI.so
 done
 
-echo "Copying $LUAJIT source headers to LuaJava jni project in BTLib"
-cp $LUAJIT/src/lauxlib.h  BTLib/jni/luajava/lauxlib.h
-cp $LUAJIT/src/lua.h      BTLib/jni/luajava/lua.h
-cp $LUAJIT/src/luaconf.h  BTLib/jni/luajava/luaconf.h
-cp $LUAJIT/src/luajit.h   BTLib/jni/luajava/luajit.h
-cp $LUAJIT/src/lualib.h   BTLib/jni/luajava/lualib.h
+echo "Copying $LUAJIT source headers to LuaJava jni project in BTPLib"
+cp $LUAJIT/src/lauxlib.h  BTPLib/jni/luajava/lauxlib.h
+cp $LUAJIT/src/lua.h      BTPLib/jni/luajava/lua.h
+cp $LUAJIT/src/luaconf.h  BTPLib/jni/luajava/luaconf.h
+cp $LUAJIT/src/luajit.h   BTPLib/jni/luajava/luajit.h
+cp $LUAJIT/src/lualib.h   BTPLib/jni/luajava/lualib.h
 
 echo "************************************************"
 echo "********** STARTING ANDROID NDK BUILD **********"
 echo "************************************************"
 export PATH="$W64/bin:$NDKBIN:/usr/bin"
-cd BTLib
+cd BTPLib
 "$NDK/ndk-build.cmd"
 
-# the libraries should all be nicely packaged into the libs folder in the BTLib project.
+# the libraries should all be nicely packaged into the libs folder in the BTPLib project.

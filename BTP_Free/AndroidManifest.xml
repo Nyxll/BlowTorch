@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+      android:versionName="2.0.0" android:versionCode="221"
+	xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <application tools:replace="android:theme" android:icon="@drawable/btphoenix_logo3" android:label="BTPhoenix" android:allowBackup="true" android:process="com.innovateanyway.btp" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.Dark.NoActionBar">
+    	<meta-data android:value="84" android:name="BTPHOENIX_LUA_LIBS_VERSION"/>     	<activity android:name="com.innovateanyway.btp.free.FreeLauncher"                  android:label="BTPhoenix"                  android:exported="true">            <intent-filter>                <action android:name="android.intent.action.MAIN" />                <category android:name="android.intent.category.LAUNCHER" />            </intent-filter>        </activity>        <activity android:name="com.innovateanyway.btp.launcher.Launcher"                  android:label="BTPhoenix"                  >
+        </activity>
+        <!-- android:windowSoftInputMode="adjustResize" -->
+        <activity android:name="com.innovateanyway.btp.window.MainWindow"
+        		  android:windowSoftInputMode="adjustPan|stateHidden"
+        		  android:label="BTPhoenix"
+        		  android:exported="false"
+				  android:configChanges="orientation|keyboard|keyboardHidden|screenLayout|screenSize"
+        		  android:launchMode = "singleTask">
+        		  <intent-filter>
+        		  	
+        		  	<action android:name="com.innovateanyway.btp.window.MainWindow.NORMAL_MODE"/>
+        		  	<category android:name="android.intent.category.DEFAULT"/>
+        		  </intent-filter>
+        </activity>
+        
+        <service tools:replace="android:process" android:name="com.innovateanyway.btp.service.StellarService"
+        		 android:process=":stellar" android:exported="false"
+        		 android:foregroundServiceType="specialUse">
+        		 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Maintains an active MUD/telnet game connection while the app is backgrounded"/>
+        		 <intent-filter>
+
+        		 	<action android:name="com.innovateanyway.btp.service.IStellarService.MODE_NORMAL"/>
+        		 </intent-filter>
+        </service>
+        		  
+
+    </application>
+    
+
+
+</manifest> 

@@ -1,0 +1,61 @@
+apply plugin: 'com.android.application'
+
+android {
+	namespace 'com.innovateanyway.btp.free'
+	compileSdk 36
+	buildToolsVersion '36.0.0'
+	signingConfigs {
+    		release {
+        		storeFile file("../BTPLib/key/btp_privatekey.keystore")
+        		storePassword System.getenv("BTP_RELEASE_PASS")
+        		keyAlias "btkey"
+        		keyPassword System.getenv("BTP_RELEASE_PASS")
+    		}
+	}
+
+	defaultConfig {
+		minSdkVersion 21
+		targetSdkVersion 36
+		versionCode 223
+		versionName "2.1"
+	}
+
+	buildTypes {
+		release {
+			minifyEnabled true
+			proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+			signingConfig signingConfigs.release
+		}	
+
+		debug {
+            		debuggable true
+        	}
+	}
+
+	sourceSets {
+		main {
+			manifest.srcFile 'AndroidManifest.xml'
+			java.srcDirs = ['src']
+			resources.srcDirs = ['src']
+			aidl.srcDirs = ['src']
+			res.srcDirs = ['res']
+			assets.srcDirs = ['assets']
+		}
+	}
+
+
+}
+
+	task copyButtonEx(type: Copy) {
+    		from("../../btscripts/button_ex/src/") {
+        		exclude "**/*.xml"
+        		exclude "**/*.cfg"
+        		exclude "**/config.lua"
+    		}	
+    		into "./assets/share/lua/5.1/"
+	}
+dependencies {
+	copyButtonEx
+	implementation project(":BTPLib")
+}
+

@@ -1,10 +1,10 @@
 # Contributors Notice
 
-I am accepting pull requests, feature requests and issues using the github project tracking tools. If you need more help setting up the code base for compilation, assistance in finding out how something works, or where to go to look for "x", please feel free to ask me. This is the first time I've ever managed an open source project so I could use feedback on how I could do things better. Or let me know if I've got something out of bad practice checked into source code, BlowTorch is a work in progress; It can always be better.
+I am accepting pull requests, feature requests and issues using the github project tracking tools. If you need more help setting up the code base for compilation, assistance in finding out how something works, or where to go to look for "x", please feel free to ask me. This is the first time I've ever managed an open source project so I could use feedback on how I could do things better. Or let me know if I've got something out of bad practice checked into source code, BTPhoenix is a work in progress; It can always be better.
 
-# BlowTorch Source Code Repository
+# BTPhoenix Source Code Repository
 
-## To Build BlowTorch you will need the following things downloaded:
+## To Build BTPhoenix you will need the following things downloaded:
 
 * Android SDK (latest version is fine)
 * Android NDK, specifically any version that isn't the latest. r15c is what I use.
@@ -27,24 +27,24 @@ I am accepting pull requests, feature requests and issues using the github proje
 ## With the native libraries built, the android project can be built with gradle:
 
 
-* ./gradlew :BT_Free:assembleDebug
-* ./gradlew :BT_Free:assembleDebug
+* ./gradlew :BTP_Free:assembleDebug
+* ./gradlew :BTP_Free:assembleDebug
 
 or
 
-* ./gradlew :BT_Free:assembleRelease
-* ./gradlew :BT_Aard:aasembleRelease
+* ./gradlew :BTP_Free:assembleRelease
+* ./gradlew :BTP_Aard:aasembleRelease
 
-note: the gradle project will attempt to sign the apk with a non existant certificate, drop your certificate into the appropriate location and the gradle project will pull the password from an environment variable, BT_RELEASE_PASS for the stock BlowTorch and BT_AARD_PASS for the Aardwolf client. If you do not know about apk signing, please see the android developer documentation.
+note: the gradle project will attempt to sign the apk with a non existant certificate, drop your certificate into the appropriate location and the gradle project will pull the password from an environment variable, BTP_RELEASE_PASS for the stock BTPhoenix and BTP_AARD_PASS for the Aardwolf client. If you do not know about apk signing, please see the android developer documentation.
 
-double note: the location that the build scripts look for certificates is in the build.gradle for the respective project. For the stock BlowTorch client it looks for BTLib/key/bt_privatekey.keystore and for the aardwolf client it looks for BT_Aard/key/signiture_cert the passwords are passed via system environment variable.
+double note: the location that the build scripts look for certificates is in the build.gradle for the respective project. For the stock BTPhoenix client it looks for BTPLib/key/btp_privatekey.keystore and for the aardwolf client it looks for BTP_Aard/key/signiture_cert the passwords are passed via system environment variable.
 
 If you want to set the password from the command line without seeing it use the following:
 ```shell
 #!/bin/bash
  
-read -s -p "Enter Password: " BT_RELEASE_PASS
-export BT_RELEASE_PASS
+read -s -p "Enter Password: " BTP_RELEASE_PASS
+export BTP_RELEASE_PASS
 ```
 Taking special care to source the script into your current environment, or the script will execute inside of its own session, set the variable and then the environment terminates with the program.
 ```shell

@@ -1,12 +1,12 @@
-# BlowTorch v2 XML → v3 JSON Migration Plan
+# BTPhoenix v2 XML → v3 JSON Migration Plan
 
 ## 1. Context
 
-BlowTorch's persistence layer (triggers, aliases, timers, speedwalk directions, all 7 responder types, plugin settings/options, window tokens, connection settings, launcher settings) is stored as hand-rolled XML using `android.sax.RootElement`/`Element`/`StartElementListener` for reading and `org.xmlpull.v1.XmlSerializer` for writing. This is one Parser+ElementListener pair per feature (~32 files under `BTLib/src/com/offsetnull/bt/`), all following the pattern demonstrated by `alias/AliasData.java`, `alias/AliasParser.java`, `alias/AliasElementListener.java`.
+BTPhoenix's persistence layer (triggers, aliases, timers, speedwalk directions, all 7 responder types, plugin settings/options, window tokens, connection settings, launcher settings) is stored as hand-rolled XML using `android.sax.RootElement`/`Element`/`StartElementListener` for reading and `org.xmlpull.v1.XmlSerializer` for writing. This is one Parser+ElementListener pair per feature (~32 files under `BTPLib/src/com/innovateanyway/btp/`), all following the pattern demonstrated by `alias/AliasData.java`, `alias/AliasParser.java`, `alias/AliasElementListener.java`.
 
-A second, independent embedding mechanism exists for on-screen buttons: Lua tables are serialized via Lua's `serialize()`/`loadstring()` and the resulting strings are embedded as XML CDATA, driven by Lua hooks `OnXmlExport(out)` / `OnPrepareXML(root)` in `BT_Free/assets/share/lua/5.1/buttonserver.lua`, invoked from `BTLib/src/com/offsetnull/bt/service/plugin/Plugin.java` (`scriptXmlExport`) and `BTLib/src/com/offsetnull/bt/service/plugin/settings/PluginParser.java` (`load()`, the `OnPrepareXML` call site).
+A second, independent embedding mechanism exists for on-screen buttons: Lua tables are serialized via Lua's `serialize()`/`loadstring()` and the resulting strings are embedded as XML CDATA, driven by Lua hooks `OnXmlExport(out)` / `OnPrepareXML(root)` in `BTP_Free/assets/share/lua/5.1/buttonserver.lua`, invoked from `BTPLib/src/com/innovateanyway/btp/service/plugin/Plugin.java` (`scriptXmlExport`) and `BTPLib/src/com/innovateanyway/btp/service/plugin/settings/PluginParser.java` (`load()`, the `OnPrepareXML` call site).
 
-There is already a precedent for a format transition: v1 (`HyperSAXParser`/`HyperSettings`) is still *read* (never written) via a one-time migration triggered by `VersionProbeParser.isLegacy()`, in `Connection.importSettings` (`BTLib/src/com/offsetnull/bt/service/Connection.java`, lines ~3497-3867). This plan models the v2→v3 transition on that precedent.
+There is already a precedent for a format transition: v1 (`HyperSAXParser`/`HyperSettings`) is still *read* (never written) via a one-time migration triggered by `VersionProbeParser.isLegacy()`, in `Connection.importSettings` (`BTPLib/src/com/innovateanyway/btp/service/Connection.java`, lines ~3497-3867). This plan models the v2→v3 transition on that precedent.
 
 Real users have exported `.xml` settings files via `Connection.exportSettings`/`startExportSequence` and shared them across devices/players — any new format must keep importing those files working indefinitely.
 
@@ -14,9 +14,9 @@ Real users have exported `.xml` settings files via `Connection.exportSettings`/`
 
 - Replace hand-written XML SAX parsing/serialization with hand-written JSON parsing/serialization, **one small `*Parser` class per feature**, preserving the existing "explicit, hand-rolled, no reflection framework" philosophy (CLAUDE.md: simplicity first, surgical changes).
 - Zero new runtime dependencies: use `org.json` (bundled in the Android platform since API 1, present at `minSdkVersion 21`).
-- Keep `BT_Free` and `BT_Aard` buildable and functionally unchanged at every intermediate commit; this is a shared-library (`BTLib`) change consumed by two live app modules.
+- Keep `BTP_Free` and `BTP_Aard` buildable and functionally unchanged at every intermediate commit; this is a shared-library (`BTPLib`) change consumed by two live app modules.
 - Preserve the ability to import old exported settings files (v1 legacy and v2 XML) indefinitely, mirroring the `HyperSAXParser` precedent.
-- Make the migration mechanical for the parallel Robolectric round-trip test effort (Tier 1 tests currently being written against the XML format, e.g. `BTLib/test/com/offsetnull/bt/alias/AliasRoundTripTest.java`).
+- Make the migration mechanical for the parallel Robolectric round-trip test effort (Tier 1 tests currently being written against the XML format, e.g. `BTPLib/test/com/innovateanyway/btp/alias/AliasRoundTripTest.java`).
 
 ## Non-Goals
 
@@ -33,7 +33,7 @@ Real users have exported `.xml` settings files via `Connection.exportSettings`/`
 
 **Pattern C — polymorphic settings options (`service/plugin/settings/`):** `BaseOption` is abstract with `abstract void saveToXML(XmlSerializer out)`; concrete types (`BooleanOption`, `StringOption`, `IntegerOption`, `ColorOption`, `ListOption`, `FileOption`, `CallbackOption`, `EncodingOption`) each have a distinct XML **tag name** (not a discriminator attribute) — `PluginParser.attatchListeners` wires `options.getChild("boolean")`, `.getChild("string")`, etc. individually, each with its own `TextElementListener`/`ElementListener`.
 
-**Legacy-migration precedent (`service/Connection.java` `importSettings`, `service/plugin/settings/VersionProbeParser.java`):** `VersionProbeParser.isLegacy()` probes for a generic v1 root element name (`<root>`) using a throwaway `RootElement`; if found, `HyperSAXParser`/`HyperSettings` parses the old file into a **completely different Java object model**, which is then **programmatically merged** into a freshly-loaded default `ConnectionSetttingsParser` object graph (see the `WindowToken.importV1Settings(s)` / `ConnectionSettingsPlugin.importV1Settings(s)` calls, and the manual Lua-table construction for buttons at lines ~3568-3737). If not legacy, `VersionProbeParser.getVersionNumber()` reads the `xmlversion` attribute off the `<blowtorch>` root and dispatches to the (only) supported v2 loader. In **both** branches, `importSettings(..., save=true, ...)` finishes by calling `saveMainSettings()` → `exportSettings()`, which **always writes v2 XML** via `ConnectionSetttingsParser.outputXML(mSettings, mPlugins)` regardless of which version was read — i.e., the writer always emits the newest format; only the reader is multi-version-aware. The v1 writer no longer exists at all.
+**Legacy-migration precedent (`service/Connection.java` `importSettings`, `service/plugin/settings/VersionProbeParser.java`):** `VersionProbeParser.isLegacy()` probes for a generic v1 root element name (`<root>`) using a throwaway `RootElement`; if found, `HyperSAXParser`/`HyperSettings` parses the old file into a **completely different Java object model**, which is then **programmatically merged** into a freshly-loaded default `ConnectionSetttingsParser` object graph (see the `WindowToken.importV1Settings(s)` / `ConnectionSettingsPlugin.importV1Settings(s)` calls, and the manual Lua-table construction for buttons at lines ~3568-3737). If not legacy, `VersionProbeParser.getVersionNumber()` reads the `xmlversion` attribute off the `<btphoenix>` root and dispatches to the (only) supported v2 loader. In **both** branches, `importSettings(..., save=true, ...)` finishes by calling `saveMainSettings()` → `exportSettings()`, which **always writes v2 XML** via `ConnectionSetttingsParser.outputXML(mSettings, mPlugins)` regardless of which version was read — i.e., the writer always emits the newest format; only the reader is multi-version-aware. The v1 writer no longer exists at all.
 
 **Button/Lua CDATA mechanism (`buttonserver.lua`, `Plugin.scriptXmlExport`, `PluginParser.load`):** `Plugin.scriptXmlExport(XmlSerializer out)` calls Lua global `OnXmlExport`, passing the live `XmlSerializer` into Lua via `L.pushJavaObject(out)` — Lua calls `out:startTag(...)`/`out:cdsect(...)` directly. `PluginParser.load()` calls Lua global `OnPrepareXML(root)`, passing a live `android.sax.Element`; Lua registers its own listeners on it via `luajava.createProxy("android.sax.StartElementListener", table)` / `luajava.createProxy("android.sax.TextElementListener", table)`, and a **second** `Xml.parse()` pass (`root2`) is then run so those newly-registered listeners actually fire. **Important finding:** the actual live code path in `buttonserver.lua`'s `OnXmlExport`/`OnPrepareXML` only uses a `selected` text tag plus two CDATA blocks (`buttons` → `serialize(buttonsets)`, `defaults` → `serialize(buttonset_defaults)`), read back via `loadstring(body)()`; the more elaborate per-attribute `bset`/`button` StartElementListeners are present but their invocation in `OnXmlExport` is commented out (dead code, likely vestigial from before the CDATA-blob approach). This narrows the real migration surface for buttons to two opaque serialized-table strings plus one plain string.
 
@@ -70,11 +70,11 @@ Two options, presented for Rick to choose between (do not silently pick):
 
 **Recommend Option A** for this migration (smaller diff, preserves existing Lua logic verbatim except the envelope); flag Option B as a possible future enhancement once JSON is stable.
 
-**Important logistics note:** `buttonserver.lua` is not fully "in this repo" for build purposes — per `CLAUDE.md`, `BT_Free`/`BT_Aard`'s `copyButtonEx` Gradle task copies Lua source from a **sibling directory outside this repo** (`../../btscripts/button_ex/src/`) into `assets/share/lua/5.1/`. The actual source of truth for `buttonserver.lua` may live in that external `btscripts` checkout, meaning this phase of the migration requires coordinated changes in a repository this exploration cannot see or plan against in detail — flagged as an open question below.
+**Important logistics note:** `buttonserver.lua` is not fully "in this repo" for build purposes — per `CLAUDE.md`, `BTP_Free`/`BTP_Aard`'s `copyButtonEx` Gradle task copies Lua source from a **sibling directory outside this repo** (`../../btscripts/button_ex/src/`) into `assets/share/lua/5.1/`. The actual source of truth for `buttonserver.lua` may live in that external `btscripts` checkout, meaning this phase of the migration requires coordinated changes in a repository this exploration cannot see or plan against in detail — flagged as an open question below.
 
 ### 4.4 File-format shape
 
-Top-level JSON object replaces the `<blowtorch xmlversion="2">` root, with an explicit version marker, e.g. `{"blowtorchVersion": 3, "window": {...}, "windows": {...}, "aliases": [...], "directions": [...], "plugins": {...}, ...}`. Field/key names should mirror today's XML tag/attribute names as closely as possible (e.g. `xmlversion` → `blowtorchVersion`, `<window lineSize="10" .../>` → `"window": {"lineSize": 10, ...}`) to keep the translation mechanical and reviewable side-by-side against the existing `res/raw/default_settings.xml`.
+Top-level JSON object replaces the `<btphoenix xmlversion="2">` root, with an explicit version marker, e.g. `{"btphoenixVersion": 3, "window": {...}, "windows": {...}, "aliases": [...], "directions": [...], "plugins": {...}, ...}`. Field/key names should mirror today's XML tag/attribute names as closely as possible (e.g. `xmlversion` → `btphoenixVersion`, `<window lineSize="10" .../>` → `"window": {"lineSize": 10, ...}`) to keep the translation mechanical and reviewable side-by-side against the existing `res/raw/default_settings.xml`.
 
 **Encoding fidelity decision (flagged as open question below):** today, string-encoded values are inconsistent across features (e.g. `ColorActionParser` writes colors as decimal via `Integer.toString(r.getColor())`, while legacy button-color parsing in `buttonserver.lua` reads hex via `Integer:toHexString`). Recommend that v1 of this migration preserve each field's *existing* string encoding as-is inside JSON string values (i.e., a mechanical "same value, addressed by JSON key instead of XML attribute" swap) rather than normalizing types (e.g., real JSON numbers/booleans instead of `"true"`/`"false"` strings) in the same pass — normalization is tempting but expands the risk surface of this migration considerably and should be a separate, deliberately-reviewed follow-up if wanted at all.
 
@@ -83,13 +83,13 @@ Top-level JSON object replaces the `<blowtorch xmlversion="2">` root, with an ex
 Mirror the existing `VersionProbeParser`/`isLegacy()` cascade, extended with one more rung at the front:
 
 1. **Format probe:** peek at the input to decide XML vs. JSON — either sniff the first non-whitespace character (`{` → JSON) or attempt `new JSONObject(...)` in a try/catch and fall through to XML probing on `JSONException`. Byte-sniffing is cheaper and avoids a double-parse attempt on large files; either is fine functionally.
-2. **If JSON:** read `blowtorchVersion`; today only `3` would exist, but structure this as a versioned dispatch (like `getVersionNumber()` does today) so a hypothetical v4 has a place to go later.
+2. **If JSON:** read `btphoenixVersion`; today only `3` would exist, but structure this as a versioned dispatch (like `getVersionNumber()` does today) so a hypothetical v4 has a place to go later.
 3. **If XML:** reuse `VersionProbeParser.isLegacy()` **completely unchanged** to detect the v1 `<root>` tag.
    - **v1 legacy:** run the existing `HyperSAXParser`/`HyperSettings` load + programmatic merge-into-fresh-`ConnectionSetttingsParser` path **completely unchanged** — this code only ever produces Java objects; it does not need to know JSON exists.
    - **v2 XML:** run the existing `ConnectionSetttingsParser`/`PluginParser` XML-reading path **completely unchanged** (this is why the v2 XML *readers* must never be deleted, only the *writers* eventually can be, exactly matching how `HyperSAXParser` is kept read-only today for v1).
 4. **After load, in all three cases**, the object graph is uniformly in Java objects (`ConnectionSettingsPlugin`, triggers, aliases, timers, window tokens, plugin settings). `Connection.importSettings(..., save=true, ...)`'s existing call to `saveMainSettings()` → `exportSettings()` is updated so its writer emits **JSON**, not XML — meaning the very next save transparently upgrades *any* older file (v1 or v2) to v3 JSON on disk, exactly reproducing today's implicit "any loaded file gets re-saved as v2 XML" behavior, just one format further along.
 
-**External per-plugin descriptor files** (the "shadow copy" files referenced via `mLinkMap`/`Plugin.getFullPath()` in `Connection.exportSettings`, `BTLib/src/com/offsetnull/bt/service/Connection.java` lines ~3383-3471) are also independently user-exportable/shareable and need the identical v2-XML-vs-v3-JSON detection treatment — this is not just a main-settings-file concern.
+**External per-plugin descriptor files** (the "shadow copy" files referenced via `mLinkMap`/`Plugin.getFullPath()` in `Connection.exportSettings`, `BTPLib/src/com/innovateanyway/btp/service/Connection.java` lines ~3383-3471) are also independently user-exportable/shareable and need the identical v2-XML-vs-v3-JSON detection treatment — this is not just a main-settings-file concern.
 
 **What gets deleted vs. kept:**
 - v2 XML **readers** (`registerListeners`/`ElementListener` implementations across all ~32 features): kept indefinitely (or for a long, Rick-decided deprecation window) — real users have real exported `.xml` files.
@@ -99,7 +99,7 @@ Mirror the existing `VersionProbeParser`/`isLegacy()` cascade, extended with one
 ## 6. Phasing
 
 **Phase 0 — Spike (no behavior change, not user-visible):**
-- Confirm `org.json` round-trips correctly under Robolectric 4.16 in this project's actual `BTLib/build.gradle` test setup (throwaway test).
+- Confirm `org.json` round-trips correctly under Robolectric 4.16 in this project's actual `BTPLib/build.gradle` test setup (throwaway test).
 - Get Rick's decisions on the open questions in Section 8, especially the button-hook option (A vs B) and whether other Lua scripts beyond `buttonserver.lua` implement `OnXmlExport`/`OnPrepareXML`.
 
 **Phase 1 — Foundation, one representative feature (additive only):**
@@ -118,7 +118,7 @@ Mirror the existing `VersionProbeParser`/`isLegacy()` cascade, extended with one
 **Phase 4 — Cutover (the only phase with real runtime/user-visible behavior change):**
 - Switch `Connection.exportSettings`/`saveMainSettings` to write JSON as the default format (replace the `ConnectionSetttingsParser.outputXML(...)` call site and the per-plugin external export block).
 - Switch `Connection.importSettings` to run the format-probe cascade described in Section 5 (JSON-first, falling back through the existing v2-XML/v1-legacy chain unchanged).
-- Manually smoke-test export→import round trips in both `BT_Free` and `BT_Aard` before/after this phase specifically, since it's the one phase that changes what's actually written to disk on real devices.
+- Manually smoke-test export→import round trips in both `BTP_Free` and `BTP_Aard` before/after this phase specifically, since it's the one phase that changes what's actually written to disk on real devices.
 - Continue the existing `Log.e("XMLPARSE", ...)` breadcrumb convention (or a new tag) so field-reported import issues remain diagnosable.
 
 **Phase 5 — Cleanup (later, optional, Rick's timeline call):**
@@ -126,7 +126,7 @@ Mirror the existing `VersionProbeParser`/`isLegacy()` cascade, extended with one
 
 ## 7. Testing implications
 
-The parallel Tier 1 Robolectric round-trip effort (e.g. `BTLib/test/com/offsetnull/bt/alias/AliasRoundTripTest.java`) will need a rewrite once JSON lands, and this plan is structured to make that rewrite **mechanical**:
+The parallel Tier 1 Robolectric round-trip effort (e.g. `BTPLib/test/com/innovateanyway/btp/alias/AliasRoundTripTest.java`) will need a rewrite once JSON lands, and this plan is structured to make that rewrite **mechanical**:
 
 - Today's pattern: construct a Java data object → serialize via `XParser.saveXToXML` into a `StringWriter`/`XmlSerializer` → parse it back via `XParser.registerListeners` driven by a JDK `SAXParserFactory`/`XMLReader` (worked around specifically because Robolectric doesn't shadow `android.util.Xml.parse(String, ContentHandler)`, which needs a native Expat parser) → `assertEquals` against the original object.
 - Post-JSON pattern: construct the same Java data object → `JSONObject out = new JSONObject(); XParser.toJson(out, in);` → `T roundtripped = XParser.fromJson(out);` → the same `assertEquals(in, out)` line, unchanged. Only the ~10-15 lines of serialization/parsing scaffolding in each test's private `roundTrip(...)` helper change; the object construction and assertions stay byte-for-byte identical, because they were already asserting on Java data objects, not on serialized text — this is exactly the property that makes the swap mechanical, and it's a good sign the existing test author is already following that discipline.
@@ -147,10 +147,10 @@ The parallel Tier 1 Robolectric round-trip effort (e.g. `BTLib/test/com/offsetnu
 
 ### Critical Files for Implementation
 
-- `BTLib/src/com/offsetnull/bt/alias/AliasParser.java` (and `AliasData.java`/`AliasElementListener.java`) — the Phase 1 template feature
-- `BTLib/src/com/offsetnull/bt/service/plugin/settings/PluginParser.java` — top-level composition point, and the `OnPrepareXML`/button-hook Java glue (`load()`)
-- `BTLib/src/com/offsetnull/bt/service/plugin/settings/ConnectionSetttingsParser.java` — top-level connection settings composition, `outputXML` writer entry point
-- `BTLib/src/com/offsetnull/bt/service/plugin/settings/VersionProbeParser.java` — the model for the new format-probe cascade
-- `BTLib/src/com/offsetnull/bt/service/Connection.java` (`importSettings`/`exportSettings`/`saveMainSettings`, lines ~3280-3867) — the real cutover point in Phase 4
-- `BTLib/src/com/offsetnull/bt/service/plugin/Plugin.java` (`scriptXmlExport`) and `BT_Free/assets/share/lua/5.1/buttonserver.lua` — the button/Lua hook mechanism for Phase 3
-- `BTLib/test/com/offsetnull/bt/alias/AliasRoundTripTest.java` — the Tier 1 test pattern to replicate/rewrite mechanically
+- `BTPLib/src/com/innovateanyway/btp/alias/AliasParser.java` (and `AliasData.java`/`AliasElementListener.java`) — the Phase 1 template feature
+- `BTPLib/src/com/innovateanyway/btp/service/plugin/settings/PluginParser.java` — top-level composition point, and the `OnPrepareXML`/button-hook Java glue (`load()`)
+- `BTPLib/src/com/innovateanyway/btp/service/plugin/settings/ConnectionSetttingsParser.java` — top-level connection settings composition, `outputXML` writer entry point
+- `BTPLib/src/com/innovateanyway/btp/service/plugin/settings/VersionProbeParser.java` — the model for the new format-probe cascade
+- `BTPLib/src/com/innovateanyway/btp/service/Connection.java` (`importSettings`/`exportSettings`/`saveMainSettings`, lines ~3280-3867) — the real cutover point in Phase 4
+- `BTPLib/src/com/innovateanyway/btp/service/plugin/Plugin.java` (`scriptXmlExport`) and `BTP_Free/assets/share/lua/5.1/buttonserver.lua` — the button/Lua hook mechanism for Phase 3
+- `BTPLib/test/com/innovateanyway/btp/alias/AliasRoundTripTest.java` — the Tier 1 test pattern to replicate/rewrite mechanically
