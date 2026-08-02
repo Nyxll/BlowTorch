@@ -39,7 +39,8 @@ public class SpeedWalkConfigurationDialog extends Dialog implements DirectionEdi
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		this.setContentView(R.layout.speedwalk_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		//build list
 		try {
 			buildList();

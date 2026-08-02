@@ -39,7 +39,8 @@ public class ReplaceActionEditorDialog extends Dialog {
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		this.setContentView(R.layout.responder_script_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		((TextView)findViewById(R.id.titlebar)).setText("REPLACE RESPONDER");
 		((TextView)findViewById(R.id.action_label)).setText("Replace triggered text with:");
 		

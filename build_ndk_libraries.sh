@@ -1,117 +1,95 @@
 #!/bin/bash
-#THIS SCRIPT ASSUMES THAT THE ANDROID NDK IS INSTALLED AND UNPACKED AT THE LOCATION BELOW
+# Cross-compiles vendored LuaJIT 2.1 (openresty/luajit2) for Android using
+# NDK 28's unified LLVM/clang toolchain, then runs ndk-build for the rest of
+# BTLib's JNI extensions (sqlite3, lsqlite3, luabins, lmarshal, bit).
+#
+# Requires (env vars, or edit the defaults below):
+#   NDK_HOME          - Android NDK root (unified clang toolchain, r19+)
+#   W64DEVKIT_HOME     - portable 64-bit MinGW toolchain (github.com/skeeto/w64devkit)
+#                         used as HOST_CC for the arm64-v8a/x86_64 host-tool bootstrap
+#   W64DEVKIT_X86_HOME - portable 32-bit MinGW toolchain (w64devkit "x86" release)
+#                         used as HOST_CC for the armeabi-v7a/x86 host-tool bootstrap
+#                         (LuaJIT's host bootstrap tools, minilua/buildvm, must match
+#                         the target's pointer width, so 32-bit targets need a 32-bit
+#                         host compiler - mixing 32/64-bit tools on PATH makes the
+#                         32-bit gcc pick up the 64-bit kit's `as`/`ld` and fail)
+set -e
 
-NDK=$NDK_HOME
+# NOTE: these must be POSIX-style paths (/c/Users/...), not Windows-style
+# (C:/Users/...) - a Windows drive letter breaks bash's ':'-separated PATH.
+NDK="${NDK_HOME:-/c/Users/Rick/AppData/Local/Android/Sdk/ndk/28.2.13676358}"
+W64="${W64DEVKIT_HOME:-/c/Users/Rick/tools/w64devkit}"
+W64_X86="${W64DEVKIT_X86_HOME:-/c/Users/Rick/tools/w64devkit-x86/w64devkit}"
+NDKBIN="$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin"
+NDKAPI=21
 
-function print_pwd()
-{
-PWD=`pwd`
-echo $PWD
-}
-
-#The target LuaJit Library source archive unpacked location.
-LUAJIT="LuaJIT-2.0.5"
-cd ./$LUAJIT
-echo `pwd` 
-#Make sure that the luaconf.h file has been appropriately modified to include the search path ./lib
-#This is very important.
+LUAJIT="LuaJIT-2.1"
 
 echo "**********************************************"
 echo "********* Cleaning prior builds. *************"
 echo "**********************************************"
-make clean
-cd ..
 cd BTLib
-$NDK/ndk-build clean
-rm -rf ./jni/luajava/luaconf.h
-rm -rf ./jni/luajava/lualib.h
-rm -rf ./jni/luajava/luajit.h
-rm -rf ./jni/luajava/lua.h
-rm -rf ./jni/luajava/libluajit-armeabi.so
-rm -rf ./jni/luajava/libluajit-armeabi.a
-rm -rf ./jni/luajava/libluajit-armv7-a.a
-rm -rf ./jni/luajava/libluajit-armv7-a.so
-rm -rf ./jni/luajava/libluajit-mips.a
-rm -rf ./jni/luajava/libluajit-mips.so
-rm -rf ./jni/luajava/libluajit-x86.a
-rm -rf ./jni/luajava/libluajit-x86.so
-rm -rf ./jni/luajava/lauxlib.h
+rm -f ./jni/luajava/luaconf.h ./jni/luajava/lualib.h ./jni/luajava/luajit.h \
+      ./jni/luajava/lua.h ./jni/luajava/lauxlib.h
+rm -f ./jni/luajava/libluajit-*.a ./jni/luajava/libluajit-*.so
 cd ..
+
+# build_one_arch <abi> <triple-prefix> <clang-target-triple> <host-kit-bin>
+build_one_arch() {
+	ABI="$1"
+	CROSS_PREFIX="$2"
+	CLANG_TARGET="$3"
+	HOSTBIN="$4"
+
+	echo "**********************************************"
+	echo "*********  Building LuaJIT: $ABI"
+	echo "**********************************************"
+	export PATH="$HOSTBIN:$NDKBIN:/usr/bin"
+	cd ./$LUAJIT/src
+	make clean >/dev/null 2>&1 || true
+	make -j4 \
+		CROSS="$NDKBIN/$CROSS_PREFIX" \
+		STATIC_CC="$NDKBIN/$CLANG_TARGET -fPIC" \
+		DYNAMIC_CC="$NDKBIN/$CLANG_TARGET -fPIC" \
+		TARGET_LD="$NDKBIN/$CLANG_TARGET" \
+		TARGET_AR="$NDKBIN/llvm-ar rcus" \
+		TARGET_STRIP="$NDKBIN/llvm-strip" \
+		TARGET_SYS=Linux
+	mv libluajit.a libluajit-$ABI.a
+	mv libluajit.so libluajit-$ABI.so
+	cd ../..
+}
 
 echo "**********************************************"
 echo "*************  STARTING BUILD ****************"
 echo "**********************************************"
-cd ./$LUAJIT
-#start building.
-NDKABI=14
 
-NDKVER=$NDK/toolchains/arm-linux-androideabi-4.9
-#NDK_HOST_CC_TARGET <- darwin-x86_64 for osx, linux-x86_64 for ubuntu
-NDKP=$NDK/toolchains/arm-linux-androideabi-4.9/prebuilt/$NDK_HOST_CC_TARGET/bin/arm-linux-androideabi-
+# 64-bit targets: host bootstrap tools (minilua/buildvm) match the 64-bit host, use the 64-bit kit.
+build_one_arch arm64-v8a    aarch64-linux-android-        aarch64-linux-android$NDKAPI-clang    "$W64/bin"
+build_one_arch x86_64       x86_64-linux-android-         x86_64-linux-android$NDKAPI-clang     "$W64/bin"
 
-#arm
-NDKF="--sysroot $NDK/platforms/android-$NDKABI/arch-arm"
-echo "Building ARMEABI Targets"
-make HOST_CC="gcc-7 -m32" CROSS=$NDKP TARGET_FLAGS="$NDKF" TARGET_SYS=Other
-mv src/libluajit.a src/libluajit-armeabi.a
-mv src/libluajit.so src/libluajit-armeabi.so
+# 32-bit targets: host bootstrap tools must also be 32-bit, use the x86 kit exclusively.
+build_one_arch armeabi-v7a  armv7a-linux-androideabi-     armv7a-linux-androideabi$NDKAPI-clang "$W64_X86/bin"
+build_one_arch x86          i686-linux-android-           i686-linux-android$NDKAPI-clang       "$W64_X86/bin"
 
-#armv7a
-NDKF="--sysroot $NDK/platforms/android-$NDKABI/arch-arm"
-NDKARCH="-march=armv7-a -mfloat-abi=softfp -Wl,--fix-cortex-a8"
-echo "Building ARMv7A TARGETS"
-make clean
-make HOST_CC="gcc-7 -m32" CROSS=$NDKP TARGET_FLAGS="$NDKF $NDKARCH" TARGET_SYS=Other
-mv src/libluajit.a src/libluajit-armv7-a.a
-mv src/libluajit.so src/libluajit-armv7-a.so
-
-#mips
-NDKVER=$NDK/toolchains/mipsel-linux-android-4.9
-NDKP=$NDKVER/prebuilt/$NDK_HOST_CC_TARGET/bin/mipsel-linux-android-
-NDKF="--sysroot=$NDK/platforms/android-$NDKABI/arch-mips/"
-echo "Building MIPS Targets"
-make clean
-make HOST_CC="gcc-7 -m32" CROSS=$NDKP TARGET_FLAGS="$NDKF" TARGET_SYS=Other
-mv src/libluajit.a src/libluajit-mips.a  
-mv src/libluajit.so src/libluajit-mips.so 
-
-NDKVER=$NDK/toolchains/x86-4.9
-NDKP=$NDKVER/prebuilt/$NDK_HOST_CC_TARGET/bin/i686-linux-android-
-NDKF="--sysroot $NDK/platforms/android-$NDKABI/arch-x86/"
-echo "Making X86 Targets"
-make clean
-make HOST_CC="gcc-7 -m32" CROSS=$NDKP TARGET_FLAGS="$NDKF" TARGET_SYS=Other
-mv src/libluajit.a src/libluajit-x86.a
-mv src/libluajit.so src/libluajit-x86.so
-
-#need to modify the above to produce output for the arm-v7 abi and the x86 and possibly mips.
-#these libraries must be build with a "-<arch>.so" prefix that will match names in the android jni project.
-
-#at this point the lua library should be ready to copy into the jni project in the BTLib subfolder to build luajava and the other lua extensions.
 echo "Copying $LUAJIT output to LuaJava jni project in BTLib"
-cp src/libluajit-armeabi.a ../BTLib/jni/luajava/libluajit-armeabi.a
-cp src/libluajit-armeabi.so ../BTLib/jni/luajava/libluajit-armeabi.so
-cp src/libluajit-armv7-a.a ../BTLib/jni/luajava/libluajit-armv7-a.a
-cp src/libluajit-armv7-a.so ../BTLib/jni/luajava/libluajit-armv7-a.so
-cp src/libluajit-x86.a ../BTLib/jni/luajava/libluajit-x86.a
-cp src/libluajit-x86.so ../BTLib/jni/luajava/libluajit-x86.so
-cp src/libluajit-mips.a ../BTLib/jni/luajava/libluajit-mips.a
-cp src/libluajit-mips.so ../BTLib/jni/luajava/libluajit-mips.so
+for ABI in arm64-v8a x86_64 armeabi-v7a x86; do
+	cp $LUAJIT/src/libluajit-$ABI.a  BTLib/jni/luajava/libluajit-$ABI.a
+	cp $LUAJIT/src/libluajit-$ABI.so BTLib/jni/luajava/libluajit-$ABI.so
+done
 
-
-#copy the relevant header files into the luajava jni project folder in BTLib/jni/luajava, the other projects will reference it there.
 echo "Copying $LUAJIT source headers to LuaJava jni project in BTLib"
-cp src/lauxlib.h ../BTLib/jni/luajava/lauxlib.h
-cp src/lua.h ../BTLib/jni/luajava/lua.h
-cp src/luaconf.h ../BTLib/jni/luajava/luaconf.h
-cp src/luajit.h ../BTLib/jni/luajava/luajit.h
-cp src/lualib.h ../BTLib/jni/luajava/lualib.h
+cp $LUAJIT/src/lauxlib.h  BTLib/jni/luajava/lauxlib.h
+cp $LUAJIT/src/lua.h      BTLib/jni/luajava/lua.h
+cp $LUAJIT/src/luaconf.h  BTLib/jni/luajava/luaconf.h
+cp $LUAJIT/src/luajit.h   BTLib/jni/luajava/luajit.h
+cp $LUAJIT/src/lualib.h   BTLib/jni/luajava/lualib.h
 
-#move into the BTLib folder and build the android ndk projects (the lua extensions)
 echo "************************************************"
 echo "********** STARTING ANDROID NDK BUILD **********"
 echo "************************************************"
-cd ../BTLib
-$NDK/ndk-build
+export PATH="$W64/bin:$NDKBIN:/usr/bin"
+cd BTLib
+"$NDK/ndk-build.cmd"
 
-#the libraries should all be nicely packaged into the libs folder in the BTLib project and we shouldn't need to do anything else, if the luaconfig trick worked.
+# the libraries should all be nicely packaged into the libs folder in the BTLib project.

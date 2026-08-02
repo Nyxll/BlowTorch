@@ -56,9 +56,10 @@ public class AliasEditorDialog extends Dialog {
 			createeditor();
 			
 		} else {
-		
+
 			setContentView(R.layout.new_alias_dialog);
-			
+			com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 			Button b = (Button)findViewById(R.id.new_alias_done_button);
 			
 			b.setOnClickListener(new View.OnClickListener() {
@@ -206,7 +207,8 @@ public class AliasEditorDialog extends Dialog {
 	
 	private void createeditor() {
 		setContentView(R.layout.new_alias_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		TextView titlebar = (TextView)findViewById(R.id.titlebar);
 		titlebar.setText("MODIFY ALIAS");
 		

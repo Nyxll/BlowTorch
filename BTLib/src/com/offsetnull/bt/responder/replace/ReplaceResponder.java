@@ -97,7 +97,7 @@ public class ReplaceResponder extends TriggerResponder implements Parcelable {
 		ReplaceResponder a = this;
 		if(!a.getWith().equals(b.getWith())) return false;
 		if(a.getFireType() != b.getFireType()) return false;
-		if(a.getRetarget() != b.getRetarget()) return false;
+		if(a.getRetarget() == null ? b.getRetarget() != null : !a.getRetarget().equals(b.getRetarget())) return false;
 		//if(!a.getWindowTarget().equals(b.getWindowTarget())) return false;
 		return true;
 	}

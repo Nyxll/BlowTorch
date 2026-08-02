@@ -121,7 +121,8 @@ public class AliasSelectionDialog extends Dialog implements AliasEditorDialogDon
 			this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 			
 			setContentView(R.layout.editor_selection_dialog);
-			
+			com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 			entries = new ArrayList<AliasEntry>();
 			
 			list = (ListView)findViewById(R.id.list);

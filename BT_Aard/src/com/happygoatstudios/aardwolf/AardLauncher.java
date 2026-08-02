@@ -8,7 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.SharedPreferences.Editor;
 import android.os.Bundle;
-import android.support.v7.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatActivity;
 
 public class AardLauncher extends AppCompatActivity {
     /** Called when the activity is first created. */
@@ -16,7 +16,8 @@ public class AardLauncher extends AppCompatActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.new_launcher_layout);
-        
+        com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
         String windowAction = ConfigurationLoader.getConfigurationValue("windowAction", this);
         
         Intent launch = new Intent(windowAction);

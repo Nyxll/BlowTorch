@@ -154,6 +154,7 @@ public class BaseSelectionDialog extends Dialog {
 		}
 		this.setCanceledOnTouchOutside(false);
 		setContentView(R.layout.editor_selection_dialog);
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
 		this.getWindow().setLayout(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.MATCH_PARENT);
 		
 		TextView tst = (TextView) this.findViewById(R.id.titlebar);

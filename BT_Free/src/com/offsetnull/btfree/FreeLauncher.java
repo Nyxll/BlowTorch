@@ -12,7 +12,8 @@ public class FreeLauncher extends Activity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.new_launcher_layout);
-        
+        com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
         Intent launch = new Intent(this,com.offsetnull.bt.launcher.Launcher.class);
         launch.putExtra("LAUNCH_MODE","com.happygoatstudios.bt");
         this.startActivity(launch);

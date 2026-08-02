@@ -165,7 +165,8 @@ public class OptionsDialog extends Dialog {
 		
 		
 		this.setContentView(root);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(root);
+
 		//adapter.
 		//list.re
 	}

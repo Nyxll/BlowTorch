@@ -50,7 +50,7 @@ public class ToastResponder extends TriggerResponder implements Parcelable {
 		ToastResponder test = (ToastResponder)o;
 		
 		if(test.delay != this.delay) return false;
-		if(test.message != this.message) return false;
+		if(!test.message.equals(this.message)) return false;
 		if(test.getFireType() != this.getFireType()) return false;
 		
 		return true;

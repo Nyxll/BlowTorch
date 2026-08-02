@@ -85,7 +85,8 @@ public class ButtonEditorDialog extends Dialog implements ColorPickerDialog.OnCo
 		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
 		//this.setTitle("Modify Button Properties...");
 		setContentView(R.layout.button_properties_dialog_tabbed);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		TabHost thost = (TabHost)findViewById(R.id.btn_editor_tabhost);
 		
 		thost.setup();

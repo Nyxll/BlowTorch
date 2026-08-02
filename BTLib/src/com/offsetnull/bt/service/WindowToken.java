@@ -313,7 +313,7 @@ public class WindowToken implements Parcelable {
 		lineExtra.setTitle("Line Spacing");
 		lineExtra.setDescription("The extra space in between lines (in pixels)");
 		lineExtra.setKey("line_extra");
-		lineExtra.setValue(2);
+		lineExtra.setValue(DEFAULT_LINE_EXTRA);
 		window.addOption(lineExtra);
 		
 		IntegerOption bufferSize = new IntegerOption();
@@ -354,6 +354,7 @@ public class WindowToken implements Parcelable {
 		this.setSettings(null);
 		this.initSettings();
 		w.mId = this.mId;
+		w.mBufferText = this.mBufferText;
 		
 		for (LayoutGroup g : this.mLayouts.values()) {
 			//LayoutGroup g = layouts.get(i);
@@ -371,7 +372,7 @@ public class WindowToken implements Parcelable {
 			
 			RelativeLayout.LayoutParams lparams = g.getLandscapeParams();
 			RelativeLayout.LayoutParams newlandscapeparams = new RelativeLayout.LayoutParams(lparams.width, lparams.height);
-			newportraitparams.setMargins(lparams.leftMargin, lparams.topMargin, lparams.rightMargin, lparams.bottomMargin);
+			newlandscapeparams.setMargins(lparams.leftMargin, lparams.topMargin, lparams.rightMargin, lparams.bottomMargin);
 			rules = null;
 			rules = lparams.getRules();
 			for (int j = 0; j < rules.length; j++) {

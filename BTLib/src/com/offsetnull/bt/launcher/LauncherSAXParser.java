@@ -22,23 +22,19 @@ public class LauncherSAXParser extends BaseParser {
 		
 	}
 	
-	public LauncherSettings load() {
-		
-		final LauncherSettings tmp = new LauncherSettings();
-		
-		RootElement root = new RootElement("root");
+	public static void registerListeners(final RootElement root, final LauncherSettings tmp, final MudConnection current_item) {
 		Element launcher = root.getChild(BaseParser.TAG_LAUNCHER);
 		Element item = launcher.getChild(BaseParser.TAG_ITEM);
-		
+
 		final HashMap<String,MudConnection> items_read = new HashMap<String,MudConnection>();
-		
+
 		launcher.setStartElementListener(new StartElementListener() {
 
 			public void start(Attributes a) {
 				tmp.setCurrentVersion( (a.getValue("",BaseParser.ATTR_VERSION) == null) ? "v1.0.4" : a.getValue("",BaseParser.ATTR_VERSION));
 			}
 		});
-		
+
 		item.setStartElementListener(new StartElementListener() {
 
 			public void start(Attributes a) {
@@ -48,17 +44,25 @@ public class LauncherSAXParser extends BaseParser {
 				current_item.setLastPlayed((a.getValue("",BaseParser.ATTR_DATEPLAYED) == null) ? "11-25-2010 11:53am" : a.getValue("",BaseParser.ATTR_DATEPLAYED));
 				items_read.put(current_item.getDisplayName(), current_item.copy());
 			}
-			
+
 		});
-		
+
 		launcher.setEndElementListener(new EndElementListener() {
 
 			public void end() {
 				tmp.setList(items_read);
 			}
-			
+
 		});
-		
+	}
+
+	public LauncherSettings load() {
+
+		final LauncherSettings tmp = new LauncherSettings();
+
+		RootElement root = new RootElement("root");
+		registerListeners(root, tmp, current_item);
+
 		try {
 			Xml.parse(this.getInputStream(), Xml.Encoding.UTF_8, root.getContentHandler());
 		} catch (Exception e) {
@@ -67,7 +71,7 @@ public class LauncherSAXParser extends BaseParser {
 			//get all the files in private storage and list them.
 			return null;
 		}
-		
+
 		return tmp;
 	}
 

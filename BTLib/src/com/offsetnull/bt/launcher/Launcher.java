@@ -53,8 +53,8 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.RemoteException;
-import android.support.v4.app.ActivityCompat;
-import android.support.v7.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.appcompat.app.AppCompatActivity;
 import android.text.SpannableString;
 import android.text.format.Time;
 import android.text.method.LinkMovementMethod;
@@ -74,9 +74,9 @@ import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.support.v4.content.ContextCompat;
+import androidx.core.content.ContextCompat;
 //import android.support.v4.app.ActivityCompat;
-import android.support.design.widget.Snackbar;
+import com.google.android.material.snackbar.Snackbar;
 
 
 
@@ -225,7 +225,8 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 		};
 		
 		setContentView(R.layout.new_launcher_layout);
-		android.support.v7.widget.Toolbar myToolbar = (android.support.v7.widget.Toolbar) findViewById(R.id.my_toolbar);
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+		androidx.appcompat.widget.Toolbar myToolbar = (androidx.appcompat.widget.Toolbar) findViewById(R.id.my_toolbar);
 		//myToolbar.set
 		setSupportActionBar(myToolbar);
 		int testversion = 0;
@@ -1122,7 +1123,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 						}});
 
 			//View snackbarView = bar.getView();
-			//TextView textView = (TextView) snackbarView.findViewById(android.support.design.R.id.snackbar_text);
+			//TextView textView = (TextView) snackbarView.findViewById(com.google.android.material.R.id.snackbar_text);
 			//textView.setMaxLines(5);  // show multiple line
 			bar.show();
 			} catch(Exception e) {
@@ -1207,7 +1208,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 						}});
 
 			View snackbarView = bar.getView();
-			TextView textView = (TextView) snackbarView.findViewById(android.support.design.R.id.snackbar_text);
+			TextView textView = (TextView) snackbarView.findViewById(com.google.android.material.R.id.snackbar_text);
 			textView.setMaxLines(3);  // show multiple line
 			bar.show();
 		} catch (IOException e) {
@@ -1303,7 +1304,8 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 		}*/
 		
 		String windowAction = ConfigurationLoader.getConfigurationValue("windowAction",this);
-		the_intent = new Intent(windowAction);
+		the_intent = new Intent(this, com.offsetnull.bt.window.MainWindow.class);
+		the_intent.setAction(windowAction);
     	the_intent.putExtra("DISPLAY",launch.getDisplayName());
     	the_intent.putExtra("HOST", launch.getHostName());
     	the_intent.putExtra("PORT", launch.getPortString());
@@ -2023,7 +2025,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 					}});
 
 		View snackbarView = bar.getView();
-		TextView textView = (TextView) snackbarView.findViewById(android.support.design.R.id.snackbar_text);
+		TextView textView = (TextView) snackbarView.findViewById(com.google.android.material.R.id.snackbar_text);
 		textView.setMaxLines(5);  // show multiple line
 		bar.show();
 	}
@@ -2039,7 +2041,7 @@ public class Launcher extends AppCompatActivity implements ReadyListener,Activit
 					}});
 
 		View snackbarView = bar.getView();
-		TextView textView = (TextView) snackbarView.findViewById(android.support.design.R.id.snackbar_text);
+		TextView textView = (TextView) snackbarView.findViewById(com.google.android.material.R.id.snackbar_text);
 		textView.setMaxLines(5);  // show multiple line
 		bar.show();
 	}

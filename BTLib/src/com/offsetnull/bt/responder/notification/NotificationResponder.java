@@ -19,7 +19,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Parcel;
 import android.os.Parcelable;
-import android.support.v4.app.NotificationCompat;
+import androidx.core.app.NotificationCompat;
 
 import com.offsetnull.bt.responder.TriggerResponder;
 import com.offsetnull.bt.settings.ConfigurationLoader;
@@ -47,6 +47,7 @@ public class NotificationResponder extends TriggerResponder implements Parcelabl
 	
 	public NotificationResponder() {
 		super(RESPONDER_TYPE.NOTIFICATION);
+		this.setFireType(FIRE_WHEN.WINDOW_BOTH);
 		message = "Custom Message!";
 		title = "Title Message";
 		useDefaultSound = true;
@@ -285,7 +286,7 @@ public class NotificationResponder extends TriggerResponder implements Parcelabl
 		notificationIntent.putExtra("PORT", Integer.toString(port));
 		notificationIntent.setFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 		
-		PendingIntent contentIntent = PendingIntent.getActivity(c, myTriggerId, notificationIntent, PendingIntent.FLAG_UPDATE_CURRENT);
+		PendingIntent contentIntent = PendingIntent.getActivity(c, myTriggerId, notificationIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 		
 		//note.setLatestEventInfo(c, title, message, contentIntent);
 		NotificationCompat.Builder builder = new NotificationCompat.Builder(c);

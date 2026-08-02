@@ -41,8 +41,9 @@ public class GagActionEditorDialog extends Dialog {
 		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
-		this.setContentView(R.layout.responder_gag_dialog);	
-		
+		this.setContentView(R.layout.responder_gag_dialog);
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		output = (CheckBox) this.findViewById(R.id.gag_output);
 		log = (CheckBox)this.findViewById(R.id.gag_log);
 		

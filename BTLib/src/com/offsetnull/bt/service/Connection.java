@@ -88,7 +88,7 @@ import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
-import android.support.v4.content.ContextCompat;
+import androidx.core.content.ContextCompat;
 import android.util.Log;
 import android.util.SparseArray;
 //import android.util.Log;
@@ -334,6 +334,9 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	private Integer mAutoReconnectAttempt = 0;
 	/** Weather or not we should auto reconnect on connection failure. */
 	private Boolean mAutoReconnect;
+	/** Weather or not the socket has ever successfully connected this session. Auto reconnect only applies once this is true;
+	 * a failure on the very first connection attempt should surface immediately instead of retrying silently. */
+	private boolean mHasConnectedOnce = false;
 	/** The amalgamated trigger string. Very long in most cases. */
 	private String mMassiveTriggerString = null;
 	/** The amalgamated trigger string pattern object. */
@@ -553,6 +556,7 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 				break;
 			case MESSAGE_CONNECTED:
 				mAutoReconnectAttempt = 0;
+				mHasConnectedOnce = true;
 				break;
 			case MESSAGE_DELETEPLUGIN:
 				doDeletePlugin((String) msg.obj);
@@ -1618,7 +1622,7 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 	 */
 	protected final void dispatchDialog(final String str) {
 		if (mHandler == null || str == null) { return; }
-		if (mAutoReconnect) {
+		if (mAutoReconnect && mHasConnectedOnce) {
 			if (mAutoReconnectAttempt < mAutoReconnectLimit) {
 				mAutoReconnectAttempt++;
 				killNetThreads(true);

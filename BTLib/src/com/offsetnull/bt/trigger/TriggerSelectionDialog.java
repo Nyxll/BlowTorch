@@ -112,7 +112,8 @@ public class TriggerSelectionDialog extends Dialog {
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		setContentView(R.layout.editor_selection_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		//initialize the list view
 		list = (ListView)findViewById(R.id.list);
 		

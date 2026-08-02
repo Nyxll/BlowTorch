@@ -57,7 +57,8 @@ public class ButtonSetEditor extends Dialog implements ColorPickerDialog.OnColor
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		setContentView(R.layout.buttonset_settings_editor_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		ScrollView sv = (ScrollView)findViewById(R.id.btn_set_editor_scroll);
 		sv.setScrollbarFadingEnabled(false);
 		//attempt to fetch the settings.

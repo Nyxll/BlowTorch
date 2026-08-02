@@ -66,7 +66,8 @@ public class NotificationResponderEditor extends Dialog {
 		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		setContentView(R.layout.responder_notification_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		ScrollView sv = (ScrollView)findViewById(R.id.trigger_notification_responder_scroll_container);
 		sv.setScrollbarFadingEnabled(false);
 		

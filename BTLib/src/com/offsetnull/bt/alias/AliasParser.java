@@ -29,9 +29,7 @@ public class AliasParser {
 		out.startTag("", BasePluginParser.TAG_ALIAS);
 		out.attribute("", BasePluginParser.ATTR_PRE, data.getPre());
 		out.attribute("", BasePluginParser.ATTR_POST, data.getPost());
-		if(data.isEnabled()) {
-			out.attribute("", "enabled", (data.isEnabled() == true) ? "true" : "false");
-		}
+		out.attribute("", "enabled", (data.isEnabled() == true) ? "true" : "false");
 		out.endTag("", BasePluginParser.TAG_ALIAS);
 	}
 	

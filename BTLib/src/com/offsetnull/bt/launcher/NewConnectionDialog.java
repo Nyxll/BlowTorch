@@ -54,7 +54,8 @@ public class NewConnectionDialog extends Dialog {
 		super.onCreate(settings);
 		
 		setContentView(R.layout.newconnectiondialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		this.setTitle("Connection Properties:");
 		
 		Button ok = (Button)findViewById(R.id.acceptbutton);

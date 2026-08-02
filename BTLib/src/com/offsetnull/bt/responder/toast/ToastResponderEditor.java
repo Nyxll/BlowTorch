@@ -37,7 +37,8 @@ public class ToastResponderEditor extends Dialog {
 		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		setContentView(R.layout.responder_toast_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		Button done = (Button)findViewById(R.id.responder_toast_done_button);
 		done.setOnClickListener(new DoneListener());
 		

@@ -100,7 +100,8 @@ public class PluginSelectorDialog extends Dialog {
 		//adapter.notifyDataSetInvalidated();
 		
 		this.setContentView(root);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(root);
+
 
 		
 		//launch the real list building.

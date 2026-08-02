@@ -89,7 +89,8 @@ public class TimerEditorDialog extends Dialog implements DialogInterface.OnClick
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		setContentView(R.layout.timer_editor_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		name = (EditText)findViewById(R.id.timer_editor_name);
 		seconds = (EditText)findViewById(R.id.timer_editor_seconds);
 		

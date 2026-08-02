@@ -113,8 +113,9 @@ public class ButtonSetSelectorDialog extends Dialog {
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		setContentView(R.layout.buttonset_selection_dialog);
-		
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
+
 		
 		ListView lv = (ListView) findViewById(R.id.buttonset_list);
 

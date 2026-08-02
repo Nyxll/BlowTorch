@@ -51,7 +51,8 @@ public class SpeedWalkDirectionEditorDialog extends Dialog {
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		
 		setContentView(R.layout.speedwalk_new_direction_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		direction = ((EditText)findViewById(R.id.sw_dir));
 		command = ((EditText)findViewById(R.id.sw_cmd));
 		

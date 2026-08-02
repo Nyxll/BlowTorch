@@ -37,7 +37,8 @@ public class AckResponderEditor extends Dialog {
 		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
 		this.getWindow().setBackgroundDrawableResource(R.drawable.dialog_window_crawler1);
 		setContentView(R.layout.responder_ack_dialog);
-		
+		com.offsetnull.bt.util.EdgeInsets.pad(findViewById(android.R.id.content));
+
 		EditText ackwith = (EditText)findViewById(R.id.responder_ack_ackwith);
 		ackwith.setText(the_responder.getAckWith());
 		
