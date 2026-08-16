@@ -1,39 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-      android:versionName="2.0.0" android:versionCode="221"
-	xmlns:tools="http://schemas.android.com/tools">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.VIBRATE"/>
-    <uses-permission android:name="android.permission.INTERNET"/>
-	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.INTERNET"/>
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+	<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+		tools:ignore="ScopedStorage" />
 	<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <application tools:replace="android:theme" android:icon="@drawable/btphoenix_logo3" android:label="BTPhoenix" android:allowBackup="true" android:process="com.innovateanyway.btp" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.Dark.NoActionBar">
-    	<meta-data android:value="84" android:name="BTPHOENIX_LUA_LIBS_VERSION"/>     	<activity android:name="com.innovateanyway.btp.free.FreeLauncher"                  android:label="BTPhoenix"                  android:exported="true">            <intent-filter>                <action android:name="android.intent.action.MAIN" />                <category android:name="android.intent.category.LAUNCHER" />            </intent-filter>        </activity>        <activity android:name="com.innovateanyway.btp.launcher.Launcher"                  android:label="BTPhoenix"                  >
+	<!--
+	  Floating buttons only. A view inside our own window cannot be drawn over the
+	  soft keyboard - the window manager stacks the IME above every application
+	  window - so a button that sits on top of the keys has to live in a
+	  TYPE_APPLICATION_OVERLAY window, and that needs this.
+
+	  Asked for at the moment a player turns a button into a floating one, never
+	  at startup, and refusing it costs only the over-the-keyboard placement.
+	-->
+	<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <application tools:replace="android:theme,android:label" android:icon="@drawable/blowtorch_logo3" android:label="${appLabel}" android:allowBackup="false" android:process="${appProcess}" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.Dark.NoActionBar" android:pageSizeCompat="enabled" android:usesCleartextTraffic="true">
+    	<meta-data android:value="183" android:name="BLOWTORCH_LUA_LIBS_VERSION"/>
+        <!--
+          FreeLauncher stays the home screen entry so a pinned icon keeps
+          resolving to the same component; changing it made the pinned shortcut
+          stop working. It still does nothing but hand off to Launcher, but
+          BlowTorch.Invisible gives it no window to draw, which is what the
+          blank flash before the server list actually was.
+        -->
+    	<activity android:name="com.resurrection.blowtorch2.FreeLauncher"
+    	          android:label="${appLabel}"
+    	          android:theme="@style/BlowTorch.Invisible"
+    	          android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
-        <!-- android:windowSoftInputMode="adjustResize" -->
-        <activity android:name="com.innovateanyway.btp.window.MainWindow"
-        		  android:windowSoftInputMode="adjustPan|stateHidden"
-        		  android:label="BTPhoenix"
-        		  android:exported="false"
+        <activity android:name="com.resurrection.blowtorch2.lib.launcher.Launcher"
+                  android:label="${appLabel}"
+                  android:exported="false">
+        </activity>
+        <activity android:name="com.resurrection.blowtorch2.lib.window.MainWindow"
+        		  android:theme="@style/BlowTorch.GameWindow"
+        		  android:windowSoftInputMode="adjustNothing|stateHidden"
+        		  android:label="BlowTorch"
 				  android:configChanges="orientation|keyboard|keyboardHidden|screenLayout|screenSize"
-        		  android:launchMode = "singleTask">
+        		  android:launchMode = "singleTask"
+        		  android:exported="false">
         		  <intent-filter>
-        		  	
-        		  	<action android:name="com.innovateanyway.btp.window.MainWindow.NORMAL_MODE"/>
+        		  	<action android:name="com.resurrection.blowtorch2.lib.window.MainWindow.NORMAL_MODE"/>
         		  	<category android:name="android.intent.category.DEFAULT"/>
         		  </intent-filter>
         </activity>
         
-        <service tools:replace="android:process" android:name="com.innovateanyway.btp.service.StellarService"
+        <service tools:replace="android:process" android:name="com.resurrection.blowtorch2.lib.service.StellarService"
         		 android:process=":stellar" android:exported="false"
         		 android:foregroundServiceType="specialUse">
-        		 <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Maintains an active MUD/telnet game connection while the app is backgrounded"/>
         		 <intent-filter>
-
-        		 	<action android:name="com.innovateanyway.btp.service.IStellarService.MODE_NORMAL"/>
+        		 	<action android:name="com.resurrection.blowtorch2.lib.service.IStellarService.MODE_NORMAL"/>
         		 </intent-filter>
         </service>
         		  

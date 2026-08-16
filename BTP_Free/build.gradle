@@ -1,70 +1,120 @@
-apply plugin: 'com.android.application'
+plugins {
+    id 'com.android.application'
+}
 
 android {
-	namespace 'com.innovateanyway.btp.free'
-	compileSdk 36
-	buildToolsVersion '36.0.0'
-	signingConfigs {
-    		release {
-        		storeFile file("../BTPLib/key/btp_privatekey.keystore")
-        		storePassword System.getenv("BTP_RELEASE_PASS")
-        		keyAlias "btkey"
-        		keyPassword System.getenv("BTP_RELEASE_PASS")
-    		}
-	}
+    namespace 'com.resurrection.blowtorch2'
+    compileSdk 36
 
-	defaultConfig {
-		minSdkVersion 21
-		targetSdkVersion 36
-		versionCode 223
-		versionName "2.1"
-		testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-	}
+    defaultConfig {
+        minSdk 28
+        targetSdk 36
+        versionCode 256
+        // Match BTLib native ABIs — Pixel / Samsung / etc. (32+64-bit ARM).
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
+    }
 
-	buildTypes {
-		release {
-			minifyEnabled true
-			proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-			signingConfig signingConfigs.release
-		}	
+    flavorDimensions += "edition"
+    productFlavors {
+        btTest {
+            dimension "edition"
+            applicationId "com.resurrection.blowtorch2.test"
+            versionName "2.2.3-test"
+            manifestPlaceholders = [
+                    appLabel: "BlowTorch 2 Test",
+                    appProcess: "com.resurrection.blowtorch2.test",
+            ]
+        }
+        production {
+            dimension "edition"
+            applicationId "com.resurrection.blowtorch2"
+            versionName "2.2.3"
+            manifestPlaceholders = [
+                    appLabel: "BlowTorch 2",
+                    appProcess: "com.resurrection.blowtorch2",
+            ]
+        }
+    }
 
-		debug {
-            		debuggable true
-        	}
-	}
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
 
-	sourceSets {
-		main {
-			manifest.srcFile 'AndroidManifest.xml'
-			java.srcDirs = ['src']
-			resources.srcDirs = ['src']
-			aidl.srcDirs = ['src']
-			res.srcDirs = ['res']
-			assets.srcDirs = ['assets']
-		}
-		androidTest {
-			java.srcDirs = ['androidTest']
-			resources.srcDirs = ['androidTest']
-		}
-	}
+    signingConfigs {
+        localDebug {
+            storeFile file('../BTLib/key/debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
 
+    // Release is unsigned by default (F-Droid / CI sign their own builds).
+    // Local installable release: BT_LOCAL_SIGN=1 or -PbtLocalSign=true
+    def useLocalReleaseSign =
+            (System.getenv('BT_LOCAL_SIGN') == '1') || project.hasProperty('btLocalSign')
 
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        release {
+            if (useLocalReleaseSign) {
+                signingConfig signingConfigs.localDebug
+            }
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+
+        debug {
+            signingConfig signingConfigs.localDebug
+            debuggable true
+        }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            aidl.srcDirs = ['src']
+            res.srcDirs = ['res']
+            assets.srcDirs = ['assets']
+        }
+        btTest.res.srcDirs += 'build/generated/default-settings-test/res'
+        production.res.srcDirs += 'build/generated/default-settings-production/res'
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
-	task copyButtonEx(type: Copy) {
-    		from("../../btscripts/button_ex/src/") {
-        		exclude "**/*.xml"
-        		exclude "**/*.cfg"
-        		exclude "**/config.lua"
-    		}	
-    		into "./assets/share/lua/5.1/"
-	}
+tasks.register('copyDefaultSettingsTest', Copy) {
+    from 'config/default_settings_test.xml'
+    into layout.buildDirectory.dir('generated/default-settings-test/res/raw')
+    rename { 'default_settings.xml' }
+}
+
+tasks.register('copyDefaultSettingsProduction', Copy) {
+    from 'config/default_settings_main.xml'
+    into layout.buildDirectory.dir('generated/default-settings-production/res/raw')
+    rename { 'default_settings.xml' }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn 'copyDefaultSettingsTest', 'copyDefaultSettingsProduction'
+}
+
 dependencies {
-	copyButtonEx
-	implementation project(":BTPLib")
-
-	androidTestImplementation "androidx.test.ext:junit:1.2.1"
-	androidTestImplementation "androidx.test:runner:1.6.2"
-	androidTestImplementation "androidx.test:rules:1.6.1"
+    implementation project(':BTLib')
 }
-

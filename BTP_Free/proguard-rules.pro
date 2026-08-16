@@ -6,6 +6,6 @@
 	*;
 }
 
--keep class com.innovateanyway.btp.** {
+-keep class com.resurrection.blowtorch2.lib.** {
 	*;
 }

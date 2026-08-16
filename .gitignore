@@ -12,7 +12,6 @@ BTP_Free/bin
 BTLIB/libs
 BTPLib/build
 BTP_Free/build
-BTP_Aard/build
 build/
 *.o
 *.a
@@ -128,4 +127,3 @@ gradle-app.setting
 # gradle/wrapper/gradle-wrapper.properties
 *.DS_Store
 BTPLib/key/btp_privatekey.keystore
-BTP_Aard/key/signiture_cert

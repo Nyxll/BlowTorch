@@ -123,11 +123,11 @@ function showDialog(editorValues)
   cancel:setLayoutParams(fillparams)
   cancel:setText("Cancel")
   cancel:setOnClickListener(cancelClickListener)
-  finishHolder:addView(done)
   finishHolder:addView(cancel)
+  finishHolder:addView(done)
   top:addView(finishHolder)
   
-  dialog = luajava.newInstance("com.innovateanyway.btp.window.LuaDialog",context,top,false,nil)
+  dialog = luajava.newInstance("com.resurrection.blowtorch2.lib.window.LuaDialog",context,top,false,nil)
   
   dialog:show()
 end

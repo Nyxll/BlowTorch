@@ -1,4 +1,4 @@
-<project name="BTPhoenix" default="help">
+<project name="BlowTorch" default="help">
     <target name="update_manifest" description="Updating Meta-Data in Manifest">
         <exec executable="python">
 		<arg value="update_manifest.py"/>

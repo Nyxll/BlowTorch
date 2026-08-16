@@ -6,6 +6,9 @@ require("serialize")
 require("bit")
 local marshal = require("marshal")
 defaults = nil
+-- When true, loadButtons skips notifyFloatingButtonsChanged so a following
+-- enterManagerMode can hide floaters without a one-frame flash.
+local suppressFloatingNotify = false
 
 local props = require("config")
 
@@ -17,14 +20,35 @@ local function debugString(string)
 	end
 end
 
+-- A bare `loadstring(data)()` is `nil()` when the string does not compile, and
+-- these strings arrive over the binder from :stellar. Guard, say which payload
+-- failed, and leave the previous value alone. Same shape as applyFloatPosition.
+local function loadSerialized(data, what)
+	if(type(data) ~= "string" or data == "") then
+		Note(string.format("\nbutton window: %s is empty; skipped.\n", what))
+		return nil
+	end
+	local chunk = loadstring(data)
+	if(chunk == nil) then
+		Note(string.format("\nbutton window: %s could not be parsed; skipped.\n", what))
+		return nil
+	end
+	local ok, value = pcall(chunk)
+	if(not ok or type(value) ~= "table") then
+		Note(string.format("\nbutton window: %s is not a table; skipped.\n", what))
+		return nil
+	end
+	return value
+end
+
 debugString("Button Window Script Loading...")
 
 density = GetDisplayDensity()
 Configuration = luajava.bindClass("android.content.res.Configuration")
 
-R_id = luajava.bindClass("com.innovateanyway.btp.R$id")
-R_layout = luajava.bindClass("com.innovateanyway.btp.R$layout")
-R_drawable = luajava.bindClass("com.innovateanyway.btp.R$drawable")
+R_id = luajava.bindClass("com.resurrection.blowtorch2.lib.R$id")
+R_layout = luajava.bindClass("com.resurrection.blowtorch2.lib.R$layout")
+R_drawable = luajava.bindClass("com.resurrection.blowtorch2.lib.R$drawable")
 android_R_id = luajava.bindClass("android.R$id")
 ViewGroup = luajava.bindClass("android.view.ViewGroup")
 View = luajava.bindClass("android.view.View")
@@ -35,7 +59,7 @@ ScrollView = luajava.bindClass("android.widget.ScrollView")
 AnimationSet = luajava.bindClass("android.view.animation.AnimationSet")
 LayoutAnimationController = luajava.bindClass("android.view.animation.LayoutAnimationController")
 HapticFeedbackConstants = luajava.bindClass("android.view.HapticFeedbackConstants")
-Validator = luajava.newInstance("com.innovateanyway.btp.validator.Validator")
+Validator = luajava.newInstance("com.resurrection.blowtorch2.lib.validator.Validator")
 MenuItem = luajava.bindClass("android.view.MenuItem")
 DialogInterface = luajava.bindClass("android.content.DialogInterface")
 Context = luajava.bindClass("android.content.Context")
@@ -58,25 +82,42 @@ suppress_editor = false
 
 function loadButtons(args)
 
-
 	debugString("Button Window loading buttons...")
-	
-	local tmp = marshal.decode(args)
+	package.loaded["button"] = nil
+	require("button")
+
+	-- marshal is a native library and args comes across the binder, where the
+	-- parcel budget can truncate. Do not assume decode returns a table: an
+	-- unchecked tmp.name here is a red error and no buttons at all.
+	local ok, tmp = pcall(marshal.decode, args)
+	if(not ok or type(tmp) ~= "table" or type(tmp.set) ~= "table") then
+		Note("\nbutton window: the button set could not be decoded; buttons left unchanged.\n")
+		-- false, not nil: loadAndEditSet must not open the editor on the set
+		-- that is still loaded, because saving from there would write it over
+		-- the set the player actually asked for.
+		return false
+	end
 	lastLoadedSet = tmp.name
-	debugString("Button Window decompressed data, set name: "..lastLoadedSet)
-	
+	debugString("Button Window decompressed data, set name: "..tostring(lastLoadedSet))
+
 	defaults = BUTTONSET_DATA:new(tmp.default)
-	
+
 	BUTTON_DATA.__index = defaults
 	buttons = {}
 	local set = tmp.set
 	for i=1,#set do
 		buttons[i] = BUTTON:new(set[i],density)
 	end
+	clampAllButtons()
 	drawButtons()
 	view:invalidate()
-	
+	if not suppressFloatingNotify then
+		notifyFloatingButtonsChanged()
+	end
+
 	debugString(string.format("Button Window loaded button set, %s successfully",lastLoadedSet))
+	maybeOfferLayoutWizard()
+	return true
 end
 
 function printTable(key,o)
@@ -175,6 +216,15 @@ function moveTouch.onTouch(v,e)
 			return true
 		end
 	end
+
+	if(e:getAction() == MotionEvent.ACTION_CANCEL) then
+		touchMoving = false
+		-- Global export (local cancelActiveTouchGesture is not in scope here).
+		if cancelTouchGesture ~= nil then
+			cancelTouchGesture()
+		end
+		return true
+	end
 	
 	return true
 end
@@ -249,6 +299,7 @@ function exitMoveMode()
 			local r = b.rect
 			b.data.x = b.data.x + dx
 			b.data.y = b.data.y + dy
+			b.data.x, b.data.y = clampLogicalPosition(b.data.x, b.data.y, b)
 			b.selected = false
 			updateSelected(b,false)
 			b:updateRect(statusoffset)
@@ -403,10 +454,300 @@ function managerTouch.onTouch(v,e)
 		return true
 	end
 
+	if(e:getAction() == MotionEvent.ACTION_CANCEL) then
+		-- Gesture stolen (e.g. edge-back); do not open editor or create buttons.
+		dragmoving = false
+		fingerdown = false
+		selectedtouchstart = false
+		if touchedbutton ~= nil then
+			touchedbutton.selected = false
+		end
+		touchedbutton = {}
+		if cancelTouchGesture ~= nil then
+			cancelTouchGesture()
+		end
+		view:invalidate()
+		return true
+	end
+
 	return false
 end
 
 managerTouch_cb = luajava.createProxy("android.view.View$OnTouchListener",managerTouch)
+
+HOLD_CALLBACK_ID = 101
+EDITOR_CALLBACK_ID = 100
+ACCORDION_HOLD_CALLBACK_ID = 102
+HOLD_DELAY_MS = 450
+SWIPE_THRESHOLD_DP = 24
+HOLD_CANCEL_MOVE_DP = 10
+shortHoldFired = false
+accordionHoldFired = false
+accordionWasExpandedAtDown = false
+-- Direction currently shown by the live swipe arrow, nil when nothing is shown.
+-- Kept so the layer is only repainted when the direction actually changes.
+swipePreviewDir = nil
+-- Text currently shown in the gesture callout, nil when none is shown. Same
+-- reason: repaint only when the wording changes, not on every move event.
+gestureLabelText = nil
+
+local function hasButtonCommand(cmd)
+	return cmd ~= nil and cmd ~= ""
+end
+
+function classifySwipe(dx, dy, threshold)
+	if math.abs(dx) < threshold and math.abs(dy) < threshold then
+		return nil
+	end
+	if math.abs(dx) >= math.abs(dy) then
+		if dx > 0 then
+			return "right"
+		end
+		return "left"
+	end
+	if dy > 0 then
+		return "down"
+	end
+	return "up"
+end
+
+-- Sector order starting at "right" and going counter-clockwise, 45 degrees each.
+local SWIPE8_SECTORS = {
+	"right", "upright", "up", "upleft", "left", "downleft", "down", "downright",
+}
+
+-- Eight-way classifier, deliberately a separate function rather than a rewrite of
+-- classifySwipe.
+--
+-- classifySwipe must keep returning only up/down/left/right: the accordion swipe
+-- trigger compares its result against accordionDirection, which is never diagonal.
+-- Diagonals are resolved on top of the 4-way answer in the touch handler, so a
+-- button with no diagonal commands behaves exactly as it did before.
+--
+-- Same threshold and same dead zone as classifySwipe, so both agree on whether a
+-- gesture counts as a swipe at all.
+function classifySwipe8(dx, dy, threshold)
+	if math.abs(dx) < threshold and math.abs(dy) < threshold then
+		return nil
+	end
+	-- Screen y grows downward; negate it so the angle reads like ordinary maths.
+	local angle = math.deg(math.atan2(-dy, dx))
+	if angle < 0 then
+		angle = angle + 360
+	end
+	-- The +22.5 offset puts straight up/down/left/right in the middle of a sector
+	-- instead of on a boundary between two.
+	local sector = math.floor((angle + 22.5) / 45) % 8
+	return SWIPE8_SECTORS[sector + 1]
+end
+
+local function getSwipeCommand(data, direction)
+	if direction == "up" then
+		return data.swipeUpCommand
+	elseif direction == "down" then
+		return data.swipeDownCommand
+	elseif direction == "left" then
+		return data.swipeLeftCommand
+	elseif direction == "right" then
+		return data.swipeRightCommand
+	elseif direction == "upleft" then
+		return data.swipeUpLeftCommand
+	elseif direction == "upright" then
+		return data.swipeUpRightCommand
+	elseif direction == "downleft" then
+		return data.swipeDownLeftCommand
+	elseif direction == "downright" then
+		return data.swipeDownRightCommand
+	end
+	return nil
+end
+
+-- Which swipe direction this movement will actually fire, or nil for none.
+--
+-- Prefer the diagonal the finger drew; fall back to the four-way direction when
+-- the button has nothing bound there. Both the live preview arrow and the
+-- dispatch on finger-up go through here, so the arrow can never point somewhere
+-- other than where the release will send you.
+-- Arrow glyph per direction, so the callout says which gesture it is describing.
+local DIRECTION_GLYPHS = {
+	up = "↑", down = "↓", left = "←", right = "→",
+	upleft = "↖", upright = "↗", downleft = "↙", downright = "↘",
+}
+
+-- What the gesture callout should say right now, or nil for nothing.
+--
+-- While aiming a swipe it names that swipe's command. When the finger has slid
+-- off the tile it names the flip command that would fire on release, unless a
+-- swipe in that direction would win instead. Before any swipe starts, and while
+-- still on the tile, it names the hold command.
+local function gestureLabelFor(data, direction, outsideButton)
+	if data == nil then
+		return nil
+	end
+	if direction ~= nil then
+		local cmd = getSwipeCommand(data, direction)
+		if hasButtonCommand(cmd) then
+			local glyph = DIRECTION_GLYPHS[direction] or ""
+			return glyph .. "  " .. cmd
+		end
+	end
+	if outsideButton and hasButtonCommand(data.flipCommand) then
+		return data.flipCommand
+	end
+	if direction == nil and not outsideButton then
+		if hasButtonCommand(data.holdCommand) then
+			return "hold  " .. data.holdCommand
+		end
+	end
+	return nil
+end
+
+local function resolveSwipeDirection(data, dx, dy, threshold)
+	if classifySwipe(dx, dy, threshold) == nil then
+		return nil
+	end
+	local diagonal = classifySwipe8(dx, dy, threshold)
+	if hasButtonCommand(getSwipeCommand(data, diagonal)) then
+		return diagonal
+	end
+	local straight = classifySwipe(dx, dy, threshold)
+	if hasButtonCommand(getSwipeCommand(data, straight)) then
+		return straight
+	end
+	return nil
+end
+
+local function hasButtonSwitch(data)
+	return data ~= nil and data.switchTo ~= nil and data.switchTo ~= ""
+end
+
+local function hasAccordionConfig(data)
+	if data == nil or data.accordionDirection == nil or data.accordionDirection == "" then
+		return false
+	end
+	return data.accordionChildren ~= nil and #data.accordionChildren > 0
+end
+
+local function getAccordionTrigger(data)
+	local trigger = data.accordionTrigger
+	if trigger == nil or trigger == "" then
+		return "tap"
+	end
+	return trigger
+end
+
+local function getAccordionHoldMs(data)
+	local ms = tonumber(data.accordionHoldMs)
+	if ms == nil or ms < 100 then
+		return HOLD_DELAY_MS
+	end
+	if ms > 3000 then
+		return 3000
+	end
+	return math.floor(ms)
+end
+
+local function toggleAccordion(button)
+	if button.expanded then
+		collapseAccordion(button)
+	else
+		expandAccordion(button)
+	end
+end
+
+local function dispatchButtonAction(cmd)
+	if buttonsCleared then
+		revertButtons()
+		return true
+	end
+	mainwindow:jumpToStart()
+	if hasButtonSwitch(touchedbutton.data) then
+		PluginXCallS("loadButtonSet", touchedbutton.data.switchTo)
+		return true
+	end
+	if not hasButtonCommand(cmd) then
+		return false
+	end
+	SendToServer(cmd)
+	return true
+end
+
+local function resetTouchedButtonVisual()
+	-- The swipe arrow and the gesture callout are drawn outside the tile, so
+	-- taking them away needs the whole layer cleared. A plain tap dirties only
+	-- the one tile and can repaint just that.
+	local hadOverlay = swipePreviewDir ~= nil or gestureLabelText ~= nil
+	normalTouchState = 0
+	swipePreviewDir = nil
+	gestureLabelText = nil
+	if touchedbutton ~= nil then
+		touchedbutton.selected = false
+	end
+	-- "No button touched" is spelled {} here, not nil, so a nil check passes an
+	-- empty table straight through -- which is how the fast path below reached
+	-- clearButton with no paintOpts and killed a cancelled gesture. Test for the
+	-- fields a real BUTTON has instead.
+	local realButton = touchedbutton ~= nil
+			and touchedbutton.paintOpts ~= nil
+			and touchedbutton.rect ~= nil
+	-- drawButtons() clears the layer, which also takes away the live swipe arrow.
+	-- It is also a full repaint of every tile, measured at ~40ms on a 93 button
+	-- set, and it ran on every single button press.
+	if hadOverlay or manage or not realButton
+			or touchedbutton.expanded or touchedbutton.isAccordionChild then
+		drawButtons()
+	else
+		clearButton(touchedbutton)
+		touchedbutton:draw(0, buttonCanvas)
+	end
+	view:invalidate()
+end
+
+function doShortHold()
+	if suppress_editor or not fingerdown or shortHoldFired then
+		return
+	end
+	if touchedbutton ~= nil and hasButtonCommand(touchedbutton.data.holdCommand) then
+		shortHoldFired = true
+		dispatchButtonAction(touchedbutton.data.holdCommand)
+	end
+end
+
+function doAccordionHold()
+	if suppress_editor or not fingerdown or accordionHoldFired then
+		return
+	end
+	if touchedbutton == nil or touchedbutton.isAccordionChild then
+		return
+	end
+	if not hasAccordionConfig(touchedbutton.data) or getAccordionTrigger(touchedbutton.data) ~= "hold" then
+		return
+	end
+	accordionHoldFired = true
+	performHapticPress()
+	toggleAccordion(touchedbutton)
+end
+
+multiTouchCancelled = false
+
+local function cancelActiveTouchGesture()
+	-- Abort paths (ACTION_CANCEL, multi-touch, system back): clear pressed/highlight without click.
+	CancelCallback(EDITOR_CALLBACK_ID)
+	CancelCallback(HOLD_CALLBACK_ID)
+	CancelCallback(ACCORDION_HOLD_CALLBACK_ID)
+	shortHoldFired = false
+	accordionHoldFired = false
+	-- Always clear visuals — fingerdown may already be false when the system steals the gesture.
+	resetTouchedButtonVisual()
+	fingerdown = false
+	selectedtouchstart = false
+	multiTouchCancelled = false
+end
+
+-- Exported for MainWindow (edge-back / onPause) via windowCall.
+function cancelTouchGesture()
+	cancelActiveTouchGesture()
+end
 
 normalTouch = {}
 normalTouchState = 0
@@ -414,26 +755,58 @@ function normalTouch.onTouch(v,e)
 	local retvalue = false
 	local x = e:getX()
 	local y = e:getY()
-	--debugPrint("normal touch, start")
-	local action = e:getAction()
-	if(action == ACTION_DOWN) then
+	local masked = e:getActionMasked()
+	if masked == ACTION_POINTER_DOWN then
+		if fingerdown then
+			multiTouchCancelled = true
+			cancelActiveTouchGesture()
+			return true
+		end
+	end
+	if masked == ACTION_DOWN then
+		multiTouchCancelled = false
 		prevevent = 0
+		shortHoldFired = false
+		accordionWasExpandedAtDown = false
+		accordionHoldFired = false
 		ret,b,index = buttonTouched(x,y)
 		if(ret) then
-			if options.auto_launch == "true" then
-				ScheduleCallback(100,"doEdit",1000)
+			local needsFullRedraw = false
+			if hasAccordionConfig(b.data) and not b.isAccordionChild then
+				accordionWasExpandedAtDown = b.expanded
+				if getAccordionTrigger(b.data) == "tap" and not b.expanded then
+					expandAccordion(b, true)
+					needsFullRedraw = true
+				end
+			end
+			if not b.isAccordionChild then
+				-- Editor is opened only via long-press on the wrench icon.
+				local skipHoldForTapExpand = hasAccordionConfig(b.data)
+					and getAccordionTrigger(b.data) == "tap"
+					and not accordionWasExpandedAtDown
+				if not skipHoldForTapExpand and hasButtonCommand(b.data.holdCommand) then
+					ScheduleCallback(HOLD_CALLBACK_ID,"doShortHold",HOLD_DELAY_MS)
+				end
+				if hasAccordionConfig(b.data) and getAccordionTrigger(b.data) == "hold" then
+					ScheduleCallback(ACCORDION_HOLD_CALLBACK_ID,"doAccordionHold", getAccordionHoldMs(b.data))
+				end
 			end
 			fingerdown = true
-			--touchedbutton.selected = false
 			touchStartX = x
 			touchStartY = y
 			touchedbutton = b
 			b.selected = true
 			touchedindex = index
-			--clearButton(b)
 			normalTouchState = 1
-			--clearButton(b)
+			-- Show the hold command straight away, while there is still time to
+			-- lift off before it fires.
+			gestureLabelText = gestureLabelFor(b.data, nil, false)
+			if needsFullRedraw or b.isAccordionChild or b.expanded or gestureLabelText ~= nil then
+				drawButtons()
+			end
 			b:draw(normalTouchState,buttonCanvas)
+			b:drawGestureLabel(buttonCanvas, gestureLabelText, width)
+			performHapticPress()
 			selectedtouchstart = true
 			view:invalidate()
 			return true
@@ -442,7 +815,7 @@ function normalTouch.onTouch(v,e)
 			--debugPrint("action down, returning false")
 			return false
 		end			
-	elseif(action == ACTION_MOVE) then
+	elseif(masked == ACTION_MOVE) then
 		--debugPrint("move1")
 		
 		if(fingerdown == false) then
@@ -468,24 +841,51 @@ function normalTouch.onTouch(v,e)
 		end
 	
 		if(fingerdown) then
+			local dx = x - touchStartX
+			local dy = y - touchStartY
+			local moveDist = math.sqrt(dx * dx + dy * dy)
+			if moveDist > (HOLD_CANCEL_MOVE_DP * density) then
+				CancelCallback(HOLD_CALLBACK_ID)
+				CancelCallback(ACCORDION_HOLD_CALLBACK_ID)
+			end
 			local r = touchedbutton.rect
-			if(r:contains(x,y)) then
-				if(normalTouchState ~= 1) then
-					normalTouchState = 1
-					--clearButton(b)
-					b:draw(normalTouchState,buttonCanvas)
-					view:invalidate()
+			local insideButton = r:contains(x,y)
+			if not insideButton then
+				CancelCallback(EDITOR_CALLBACK_ID)
+			end
+			local wantState = insideButton and 1 or 2
+			local flipping = (wantState == 2 and normalTouchState ~= 2)
+
+			-- Direction a release right now would fire, or nil for none.
+			local previewDir = nil
+			if buttonShowSwipePreview ~= false then
+				previewDir = resolveSwipeDirection(touchedbutton.data, dx, dy,
+						SWIPE_THRESHOLD_DP * density)
+			end
+
+			-- One repaint path for the pressed/flip state and the arrow together.
+			-- Only repaint when something actually changed: the direction only
+			-- changes when the finger crosses a sector edge, not on every move
+			-- event. drawButtons() clears first so the old arrow goes with it,
+			-- then the touched button is drawn on top exactly as before.
+			local labelText = gestureLabelFor(touchedbutton.data, previewDir,
+					wantState == 2)
+
+			if wantState ~= normalTouchState or previewDir ~= swipePreviewDir
+					or labelText ~= gestureLabelText then
+				normalTouchState = wantState
+				swipePreviewDir = previewDir
+				gestureLabelText = labelText
+				drawButtons()
+				touchedbutton:draw(normalTouchState,buttonCanvas)
+				if swipePreviewDir ~= nil then
+					touchedbutton:drawSwipePreview(buttonCanvas, swipePreviewDir)
 				end
-			else
-				CancelCallback(100)
-				if(normalTouchState ~= 2) then
-					normalTouchState = 2
-					--clearButton(b)
-					b:draw(normalTouchState,buttonCanvas)
+				touchedbutton:drawGestureLabel(buttonCanvas, gestureLabelText, width)
+				if flipping then
 					performHapticFlip()
-					view:invalidate()
 				end
-				
+				view:invalidate()
 			end
 			
 			--debugPrint("action move, moving button, returning true")
@@ -495,48 +895,81 @@ function normalTouch.onTouch(v,e)
 			--debugPrint("reached end of normal touch handler, returning false")
 			return false
 		end
-	elseif(action == ACTION_UP) then
+	elseif(masked == ACTION_UP or masked == ACTION_POINTER_UP) then
+		if multiTouchCancelled then
+			if e:getPointerCount() <= 1 then
+				multiTouchCancelled = false
+			end
+			return true
+		end
 		if(fingerdown) then
-			CancelCallback(100)
+			CancelCallback(EDITOR_CALLBACK_ID)
+			CancelCallback(HOLD_CALLBACK_ID)
+			CancelCallback(ACCORDION_HOLD_CALLBACK_ID)
 			fingerdown = false
 			selectedtouchstart = false
-			touchedbutton.selected = false
-			local r = touchedbutton.rect
-			if(r:contains(x,y)) then
-				--process primary touch
-				if(buttonsCleared) then
-					revertButtons()
-					return true
-				end
-				mainwindow:jumpToStart()
-				if(touchedbutton.data.switchTo ~= nil and touchedbutton.data.switchTo ~= "") then
-					PluginXCallS("loadButtonSet",touchedbutton.data.switchTo)
-					
-					return true
-				end
-				performHapticPress()
-				SendToServer(touchedbutton.data.command)
-				--debugPrint("primary touch")
-			else
-				--process secondary touch
-				if(touchedbutton.data.switchTo ~= nil and touchedbutton.data.switchTo ~= "") then
-					PluginXCallS("loadButtonSet",touchedbutton.data.switchTo)
-					
-					return true
-				end
-				--debugPrint("secondary touch")
-				mainwindow:jumpToStart()
-				SendToServer(touchedbutton.data.flipCommand)
+			if accordionHoldFired then
+				accordionHoldFired = false
+				resetTouchedButtonVisual()
+				return true
 			end
-			normalTouchState = 0
-			--clearButton(touchedbutton)
-			touchedbutton:draw(normalTouchState,buttonCanvas)
-			view:invalidate()
+			if shortHoldFired then
+				shortHoldFired = false
+				resetTouchedButtonVisual()
+				return true
+			end
+			local r = touchedbutton.rect
+			local dx = x - touchStartX
+			local dy = y - touchStartY
+			local swipeThreshold = SWIPE_THRESHOLD_DP * density
+			local swipeDir = classifySwipe(dx, dy, swipeThreshold)
+			local sent = false
+			if swipeDir ~= nil then
+				if hasAccordionConfig(touchedbutton.data)
+					and getAccordionTrigger(touchedbutton.data) == "swipe"
+					and swipeDir == touchedbutton.data.accordionDirection then
+					-- Accordion still matches on the 4-way direction only.
+					toggleAccordion(touchedbutton)
+					sent = true
+				else
+					local fireDir = resolveSwipeDirection(touchedbutton.data, dx, dy, swipeThreshold)
+					if fireDir ~= nil then
+						sent = dispatchButtonAction(getSwipeCommand(touchedbutton.data, fireDir))
+					end
+				end
+			end
+			if not sent then
+				if touchedbutton.isAccordionChild and touchedbutton.accordionParent ~= nil then
+					sent = dispatchButtonAction(touchedbutton.data.command)
+					if touchedbutton.accordionParent.data.accordionAutoClose ~= false then
+						collapseAccordion(touchedbutton.accordionParent)
+					end
+				elseif isAccordionCloseHit(touchedbutton, x, y) then
+					collapseAccordion(touchedbutton)
+					sent = true
+				elseif hasAccordionConfig(touchedbutton.data) and r:contains(x,y) and swipeDir == nil then
+					if getAccordionTrigger(touchedbutton.data) == "tap" and accordionWasExpandedAtDown then
+						collapseAccordion(touchedbutton)
+					end
+					sent = getAccordionTrigger(touchedbutton.data) == "tap"
+				elseif(r:contains(x,y)) then
+					sent = dispatchButtonAction(touchedbutton.data.command)
+				else
+					sent = dispatchButtonAction(touchedbutton.data.flipCommand)
+				end
+			end
+			resetTouchedButtonVisual()
 			return true
 		else
 			--debugPrint("button not touched, returning false")
 			return false
 		end
+	elseif masked == ACTION_CANCEL then
+		-- Edge-back / IME / parent intercept abort the gesture with CANCEL, not UP.
+		-- Without this, buttons stay visually pressed and hold callbacks may still fire.
+		multiTouchCancelled = false
+		cancelActiveTouchGesture()
+		return true
 	end
 	--debugPrint("reached end of normal touch handler, returning false")
 	return false
@@ -545,15 +978,26 @@ normalTouch_cb = luajava.createProxy("android.view.View$OnTouchListener",normalT
 view:setOnTouchListener(normalTouch_cb)
 
 function doEdit()
-	--this is launched from the long press
-	--Note("EDITING")
-	if(suppress_editor) then return end
-	
-	manage = true
+	-- Entered only from long-press on the wrench / overflow icon.
+	if suppress_editor or manage then
+		return
+	end
 	performHapticEdit()
 	enterManagerMode()
 	showeditormenu = true
 	PushMenuStack("onEditorBackPressed")
+end
+
+function editorMenuDone()
+	return buttonsetMenuDoneClicked.onMenuItemClick(nil)
+end
+
+function editorMenuCancel()
+	return buttonsetCancelClicked.onMenuItemClick(nil)
+end
+
+function editorMenuSettings()
+	return buttonsetSettingsClicked.onMenuItemClick(nil)
 end
 --this window is a full screen window, so we don't really need to concern ourselves with bounds and the such, but we do need to create a button class.
 RectFClass = luajava.bindClass("android.graphics.RectF")
@@ -645,7 +1089,7 @@ end
 buttons = {}
 
 --BitmapFactory = luajava.bindClass("android.graphics.BitmapFactory")
---bmp = BitmapFactory:decodeFile("/mnt/sdcard/BTPhoenix/testimage.png")
+--bmp = BitmapFactory:decodeFile("/mnt/sdcard/BlowTorch/testimage.png")
 
 fingerdown = false
 manage = false
@@ -654,10 +1098,72 @@ paint = luajava.new(PaintClass)
 paint:setAntiAlias(true)
 bounds = nil
 
+statusoffset = 0
+statusHidden = false
+
+function clampLogicalPosition(x, y, b)
+	local w = view:getWidth()
+	local h = view:getHeight()
+	if w <= 0 or h <= 0 then
+		return x, y
+	end
+	local halfW = (b.data.width / 2) * b.density
+	local halfH = (b.data.height / 2) * b.density
+	local minX = halfW
+	local maxX = w - halfW
+	local minY = halfH
+	local maxY = h - statusoffset - halfH
+	if minY > maxY then
+		minY = halfH
+		maxY = h - halfH
+	end
+	if x < minX then x = minX end
+	if x > maxX then x = maxX end
+	if y < minY then y = minY end
+	if y > maxY then y = maxY end
+	return x, y
+end
+
+-- forceRect: rebuild every rect even where the clamp changed nothing. Needed
+-- when statusoffset may have moved under all of them (onSizeChanged), but not
+-- on the load path, where BUTTON:new has just built each rect from the same
+-- position and offset -- rebuilding all of them there was pure duplicate work.
+function clampAllButtons(forceRect)
+	for i = 1, #buttons do
+		local b = buttons[i]
+		local ox, oy = b.data.x, b.data.y
+		local nx, ny = clampLogicalPosition(ox, oy, b)
+		local moved = nx ~= ox or ny ~= oy
+		if moved then
+			b.data.x, b.data.y = nx, ny
+		end
+		if moved or forceRect then
+			b:updateRect(statusoffset)
+		end
+	end
+end
+
+function refreshStatusOffset(relayoutButtons)
+	local hiddenNow = IsStatusBarHidden()
+	-- Edge-to-edge: keep tap targets below status icons unless fullscreen hides the bar.
+	-- Editor chrome sits above the input divider and must not shift button layout.
+	statusoffset = tonumber(GetStatusBarHeight()) or 0
+	if hiddenNow and statusoffset <= 0 then
+		statusoffset = tonumber(GetActionBarHeight()) or 0
+	end
+	if relayoutButtons ~= false then
+		for i = 1, #buttons do
+			buttons[i]:updateRect(statusoffset)
+		end
+	end
+	statusHidden = hiddenNow
+end
+
 
 function OnCreate()
 	--Note("in oncreate, loading "..#buttons.." buttons.")	
 	debugString("Button window in View.onCreate()")
+	refreshStatusOffset(true)
 	for i,b in ipairs(buttons) do
 		updateRect(b)
 	end
@@ -667,8 +1173,17 @@ function OnCreate()
 	--addOptionCallback("buttonOptions","Lua Button Options",nil)
 	AddOptionCallback("buttonList","Button Sets",nil)
 	view:bringToFront()
+	ScheduleCallback(9901, "delayedStatusRefresh", 300)
 	
 	--PluginXCallS("checkImport","blank")
+end
+
+function delayedStatusRefresh()
+	refreshStatusOffset(true)
+	if draw and buttonCanvas ~= nil and view:getWidth() > 0 and view:getHeight() > 0 then
+		drawButtons()
+	end
+	view:invalidate()
 end
 
 
@@ -680,8 +1195,16 @@ cpaint = luajava.new(PaintClass)
 cpaint:setARGB(0x00,0x00,0x00,0x00)
 cpaint:setXfermode(xferModeClear)
 
+-- Opaque black wash while editing buttons so game text does not show through.
+managerBgPaint = luajava.new(PaintClass)
+managerBgPaint:setARGB(0xFF,0x00,0x00,0x00)
+
 drawManagerLayer = true
 function enterManagerMode()
+	manage = true
+	-- Hide floaters immediately so they cannot sit over the edit grid during setup.
+	notifyFloatingButtonsChanged()
+	refreshStatusOffset(true)
 	gridXwidth = defaults.gridXwidth*density
 	gridYwidth = defaults.gridYwidth*density
 	if(drawManagerLayer) then
@@ -698,7 +1221,6 @@ function enterManagerMode()
 	--touchedbutton = nil
 		--paint:setShadowLayer(1,0,0,Color.WHITE)
 	view:setOnTouchListener(managerTouch_cb)
-	manage = true
 	drawButtons()
 	view:invalidate()
 end
@@ -711,6 +1233,7 @@ function exitManagerMode()
 	end
 	view:setOnTouchListener(normalTouch_cb)
 	manage = false
+	refreshStatusOffset(true)
 	
 	local parent = view:getParent()
 	parent:removeView(backWidget)
@@ -726,6 +1249,7 @@ function exitManagerMode()
 	
 	drawButtons()
 	view:invalidate()
+	notifyFloatingButtonsChanged()
 end
 
 function exitManagerModeNoSave()
@@ -736,6 +1260,7 @@ function exitManagerModeNoSave()
 	end
 	view:setOnTouchListener(normalTouch_cb)
 	manage = false
+	refreshStatusOffset(true)
 	
 	local parent = view:getParent()
 	parent:removeView(backWidget)
@@ -749,25 +1274,693 @@ function exitManagerModeNoSave()
 	
 	PluginXCallS("loadButtonSet",lastLoadedSet)
 	view:invalidate()
+	-- Do not notify here: in-memory buttons are about to be replaced by the
+	-- async loadButtonSet → loadButtons path, which notifies with fresh data.
+end
+
+-- Tell Java which buttons should float. Called after load/edit/manage transitions.
+-- When manage is true, editing=true and buttons=[] so the overlay hides.
+-- Payload is JSON (org.json) — Java parses JSONObject, not Lua serialize.
+function notifyFloatingButtonsChanged()
+	pcall(function()
+		local JSONObject = luajava.bindClass("org.json.JSONObject")
+		local JSONArray = luajava.bindClass("org.json.JSONArray")
+		local root = luajava.new(JSONObject)
+		local editing = manage == true
+		root:put("editing", editing)
+		local arr = luajava.new(JSONArray)
+		if not editing and buttons ~= nil then
+			for i, b in ipairs(buttons) do
+				local d = b.data
+				if d ~= nil and d.floating == true then
+					local mode = d.floatMode
+					if mode ~= "keyboard" then
+						mode = "always"
+					end
+					local o = luajava.new(JSONObject)
+					o:put("index", i)
+					o:put("label", tostring(d.label or ""))
+					o:put("command", tostring(d.command or ""))
+					o:put("flipLabel", tostring(d.flipLabel or ""))
+					o:put("flipCommand", tostring(d.flipCommand or ""))
+					o:put("holdCommand", tostring(d.holdCommand or ""))
+					o:put("swipeUpCommand", tostring(d.swipeUpCommand or ""))
+					o:put("swipeDownCommand", tostring(d.swipeDownCommand or ""))
+					o:put("swipeLeftCommand", tostring(d.swipeLeftCommand or ""))
+					o:put("swipeRightCommand", tostring(d.swipeRightCommand or ""))
+					o:put("swipeUpLeftCommand", tostring(d.swipeUpLeftCommand or ""))
+					o:put("swipeUpRightCommand", tostring(d.swipeUpRightCommand or ""))
+					o:put("swipeDownLeftCommand", tostring(d.swipeDownLeftCommand or ""))
+					o:put("swipeDownRightCommand", tostring(d.swipeDownRightCommand or ""))
+					o:put("showGestureLabel", d.showGestureLabel ~= false)
+					o:put("switchTo", tostring(d.switchTo or ""))
+					o:put("primaryColor", tonumber(d.primaryColor) or 0)
+					o:put("selectedColor", tonumber(d.selectedColor) or 0)
+					o:put("flipColor", tonumber(d.flipColor) or 0)
+					o:put("labelColor", tonumber(d.labelColor) or 0)
+					o:put("flipLabelColor", tonumber(d.flipLabelColor) or 0)
+					o:put("width", tonumber(d.width) or 80)
+					o:put("height", tonumber(d.height) or 80)
+					o:put("labelSize", tonumber(d.labelSize) or 23)
+					o:put("floating", true)
+					o:put("floatMode", mode)
+					o:put("floatX", tonumber(d.floatX) or -1)
+					o:put("floatY", tonumber(d.floatY) or -1)
+					-- Grid centre (Lua data.x/y) so Java can seed unplaced
+					-- floaters at the button that was toggled floating.
+					o:put("gridX", tonumber(d.x) or 0)
+					o:put("gridY", tonumber(d.y) or 0)
+					o:put("statusOffset", tonumber(statusoffset) or 0)
+					o:put("floatRound", d.floatRound == true)
+					o:put("floatFrame", d.floatFrame == true)
+					arr:put(o)
+				end
+			end
+		end
+		root:put("buttons", arr)
+		local activity = GetActivity()
+		if activity ~= nil and activity.onFloatingButtonsChanged ~= nil then
+			activity:onFloatingButtonsChanged(root:toString())
+		end
+	end)
+end
+
+-- Java windowCall("button_window", "applyFloatPosition", serialize{index=,floatX=,floatY=})
+-- Mutates in-memory float coords only; Java must call persistFloatingButtons to save.
+function applyFloatPosition(data)
+	if data == nil or data == "" then
+		return
+	end
+	local chunk = loadstring(data)
+	if chunk == nil then
+		return
+	end
+	local ok, pos = pcall(chunk)
+	if not ok or type(pos) ~= "table" then
+		return
+	end
+	local index = tonumber(pos.index)
+	if index == nil or buttons == nil or buttons[index] == nil then
+		return
+	end
+	local d = buttons[index].data
+	if pos.floatX ~= nil then
+		d.floatX = tonumber(pos.floatX) or d.floatX
+	end
+	if pos.floatY ~= nil then
+		d.floatY = tonumber(pos.floatY) or d.floatY
+	end
+end
+
+-- Java windowCall("button_window", "persistFloatingButtons", "") after a drag drop.
+-- Same saveButtons path as exitManagerMode; skips saveSetDefaults (positions only).
+function persistFloatingButtons()
+	if buttons == nil then
+		return
+	end
+	local tmp = {}
+	for i, b in pairs(buttons) do
+		tmp[i] = b.data
+	end
+	PluginXCallS("saveButtons", serialize(tmp))
+end
+
+-- Buttons the layout tools act on: the selection if there is one, otherwise all
+-- of them. Selecting nothing and pressing Apply meaning "everything" is the
+-- behaviour people expect, and it saves a select-all step.
+local function layoutTargets()
+	local chosen = {}
+	for i = 1, #buttons do
+		if buttons[i] ~= nil and buttons[i].selected then
+			chosen[#chosen + 1] = buttons[i]
+		end
+	end
+	if #chosen > 0 then
+		return chosen, true
+	end
+	local all = {}
+	for i = 1, #buttons do
+		if buttons[i] ~= nil then
+			all[#all + 1] = buttons[i]
+		end
+	end
+	return all, false
+end
+
+-- Give every target the same width and height, in dp.
+function applyButtonSize(w, h)
+	local targets, hadSelection = layoutTargets()
+	if #targets == 0 then
+		return
+	end
+	local newW = tonumber(w)
+	local newH = tonumber(h)
+	if newW == nil or newH == nil or newW < 16 or newH < 16 then
+		return
+	end
+	for i = 1, #targets do
+		targets[i].data.width = newW
+		targets[i].data.height = newH
+		targets[i]:updateRect(statusoffset)
+	end
+	if not hadSelection then
+		-- Nothing selected means this was a set-wide change, so it becomes the
+		-- default for buttons added later too.
+		defaults.width = newW
+		defaults.height = newH
+	end
+	drawButtons()
+	view:invalidate()
+	saveDefaultOptions()
+	Note("\nButton size set to " .. newW .. "x" .. newH .. " for "
+		.. #targets .. (hadSelection and " selected button(s).\n" or " button(s).\n"))
+	-- Handed back so the options dialog can show what actually landed; it sits
+	-- full screen over the buttons, so its own fields are all the user can see.
+	-- The third value says whether this also became the set default, which the
+	-- dialog needs: it must not let a size meant for two selected buttons end
+	-- up as what every new button starts at.
+	return newW, newH, not hadSelection
+end
+
+-- Lay the targets out on the grid, in reading order.
+--
+-- Cells are anchored to the drawn grid lines (vertical at k*gridXwidth,
+-- horizontal at statusoffset + k*gridYwidth) rather than to wherever the
+-- buttons already happened to sit, which is what left them a half cell out of
+-- true. A button is positioned by its centre, so the centre goes to the cell
+-- corner plus half the button.
+--
+-- Column count of 0 means "as many as fit across the screen".
+function tidyButtonLayout(columns)
+	local targets, hadSelection = layoutTargets()
+	if #targets < 2 then
+		return
+	end
+	-- Reading order from where the buttons already are, so a tidy-up does not
+	-- shuffle them into an unfamiliar arrangement.
+	local rowTolerance = 0
+	for i = 1, #targets do
+		local h = (tonumber(targets[i].data.height) or 42) * density
+		if h > rowTolerance then rowTolerance = h end
+	end
+	rowTolerance = rowTolerance * 0.6
+	table.sort(targets, function(a, b)
+		if math.abs(a.data.y - b.data.y) > rowTolerance then
+			return a.data.y < b.data.y
+		end
+		return a.data.x < b.data.x
+	end)
+
+	local stepX = gridXwidth
+	local stepY = gridYwidth
+	if stepX == nil or stepX < 1 then stepX = 45 * density end
+	if stepY == nil or stepY < 1 then stepY = 45 * density end
+
+	local screenW = view:getWidth()
+	local cols = tonumber(columns) or 0
+	if cols < 1 then
+		cols = math.max(1, math.floor(screenW / stepX))
+	end
+
+	-- Start at the grid cell nearest the current top-left of the group, so the
+	-- pad stays roughly where it was instead of jumping to the corner.
+	local minX, minY = targets[1].data.x, targets[1].data.y
+	for i = 1, #targets do
+		if targets[i].data.x < minX then minX = targets[i].data.x end
+		if targets[i].data.y < minY then minY = targets[i].data.y end
+	end
+	local originCol = math.max(0, math.floor((minX - stepX * 0.5) / stepX + 0.5))
+	local originRow = math.max(0, math.floor((minY - statusoffset - stepY * 0.5) / stepY + 0.5))
+
+	for i = 1, #targets do
+		local b = targets[i]
+		local col = originCol + ((i - 1) % cols)
+		local row = originRow + math.floor((i - 1) / cols)
+		local halfW = ((tonumber(b.data.width) or 42) * density) / 2
+		local halfH = ((tonumber(b.data.height) or 42) * density) / 2
+		b.data.x = col * stepX + halfW
+		b.data.y = statusoffset + row * stepY + halfH
+		b:updateRect(statusoffset)
+	end
+	drawButtons()
+	view:invalidate()
+	saveDefaultOptions()
+	Note("\nArranged " .. #targets .. (hadSelection and " selected" or "")
+		.. " button(s) into " .. cols .. " column(s) on the grid.\n")
+end
+
+-- Pick a grid that tiles the screen width exactly.
+--
+-- square = true keeps cells square, so buttons stay square and whatever is left
+-- over stays at the right edge, as it does now. square = false stretches the
+-- cells to fill both directions, which fills the screen but stops the cells
+-- being square.
+function fitGridToScreen(square)
+	local screenW = view:getWidth()
+	local screenH = view:getHeight() - statusoffset
+	if screenW <= 0 or screenH <= 0 then
+		return
+	end
+	local current = gridXwidth
+	if current == nil or current < 1 then current = 45 * density end
+	local cols = math.max(1, math.floor(screenW / current + 0.5))
+	local cellX = math.floor(screenW / cols)
+
+	local cellY
+	if square then
+		cellY = cellX
+	else
+		local rows = math.max(1, math.floor(screenH / current + 0.5))
+		cellY = math.floor(screenH / rows)
+	end
+
+	gridXwidth = cellX
+	gridYwidth = cellY
+	defaults.gridXwidth = math.floor(cellX / density + 0.5)
+	defaults.gridYwidth = math.floor(cellY / density + 0.5)
+
+	-- Buttons follow the cell so they still fill it; square cells keep them square.
+	local size = math.floor(math.min(cellX, cellY) / density + 0.5) - 3
+	local appliedW, appliedH, becameDefault
+	if size >= 16 then
+		appliedW, appliedH, becameDefault = applyButtonSize(size, size)
+	else
+		-- Play-mode Fit has no manager canvas; only redraw the grid while editing.
+		if manage == true and managerCanvas ~= nil then
+			drawManagerGrid()
+		end
+		drawButtons()
+		view:invalidate()
+		saveDefaultOptions()
+	end
+	Note("\nGrid set to " .. cols .. " columns of "
+		.. math.floor(cellX / density + 0.5) .. "x"
+		.. math.floor(cellY / density + 0.5) .. "dp"
+		.. (square and " (square)." or " (stretched to the window).") .. "\n")
+	return appliedW, appliedH, becameDefault
+end
+
+-- Named size presets for the layout wizard / menu path.
+LAYOUT_SIZE_PRESETS = {
+	compact = 32,
+	comfortable = 42,
+	large = 56,
+	xl = 72,
+	fit_square = "fit_square",
+	fit = "fit_square",
+}
+
+local cachedLayoutPacks = nil
+local cachedWizardState = nil
+local cachedExistingSetNames = nil
+local layoutWizardShowRequested = false
+local layoutWizardOffered = false
+local layoutWizardSoftPrompt = nil
+-- The full wizard dialog is up. Kept here, not in the wizard module, because
+-- loadOptions has to know not to fire the first-run soft prompt over it.
+layoutWizardDialogOpen = false
+local buttonWindowOptions = nil
+local layoutWizardModule = nil
+
+local function layoutPendingTruthy(v)
+	return v == true or v == "true" or v == "1"
+end
+
+local function ensureLayoutWizardModule()
+	if layoutWizardModule == nil then
+		layoutWizardModule = require("buttonlayoutwizard")
+	end
+	layoutWizardModule.init(mContext)
+	return layoutWizardModule
+end
+
+local function suggestLocalSetName(base, existingNames)
+	local mod = layoutWizardModule
+	if mod ~= nil and type(mod.suggestSetName) == "function" then
+		return mod.suggestSetName(base, existingNames)
+	end
+	local existing = {}
+	if type(existingNames) == "table" then
+		for _, n in pairs(existingNames) do
+			if n ~= nil and tostring(n) ~= "" then
+				existing[string.lower(tostring(n))] = true
+			end
+		end
+	end
+	local root = string.lower(tostring(base or ""):match("^%s*(.-)%s*$") or "")
+	if root == "" then root = "pack" end
+	if not existing[root] then
+		return root
+	end
+	local i = 2
+	while existing[root .. "_" .. tostring(i)] do
+		i = i + 1
+	end
+	return root .. "_" .. tostring(i)
+end
+
+local function tryPresentLayoutWizard()
+	if not layoutWizardShowRequested then
+		return
+	end
+	if cachedWizardState == nil then
+		return
+	end
+	if cachedLayoutPacks == nil then
+		PluginXCallS("getLayoutPackList", "")
+		return
+	end
+	if cachedExistingSetNames == nil then
+		PluginXCallS("getExistingButtonSetNames", "")
+		return
+	end
+	local state = {}
+	for k, v in pairs(cachedWizardState) do
+		state[k] = v
+	end
+	state.packs = cachedLayoutPacks
+	state.existingNames = cachedExistingSetNames
+	if type(state.suggest) ~= "table" then
+		state.suggest = {}
+	end
+	if type(state.packs) == "table" then
+		for _, p in ipairs(state.packs) do
+			if type(p) == "table" and p.id ~= nil then
+				local id = tostring(p.id)
+				if state.suggest[id] == nil then
+					state.suggest[id] = suggestLocalSetName(id, state.existingNames)
+				end
+			end
+		end
+	end
+	layoutWizardShowRequested = false
+	layoutWizardDialogOpen = true
+	ensureLayoutWizardModule().showWizard(state)
+end
+
+-- The square cell fitGridToScreen(true) is about to pick, in dp, or nil if the
+-- view is not laid out. Needed up front so positions can be rescaled to the new
+-- lattice before the grid itself moves.
+function fitCellForScreen(square)
+	local screenW = view ~= nil and view:getWidth() or 0
+	if screenW <= 0 then
+		return nil
+	end
+	local current = gridXwidth
+	if current == nil or current < 1 then current = 45 * density end
+	local cols = math.max(1, math.floor(screenW / current + 0.5))
+	return math.floor(math.floor(screenW / cols) / density + 0.5)
+end
+
+-- Move every tile so the pad keeps its shape at a new lattice pitch.
+--
+-- Scales each centre's offset from the pad's top-left corner by
+-- newPitch/currentPitch. The factor is read from the *live* pitch against an
+-- absolute target, so the operation is idempotent: applying "large" twice, or
+-- going comfortable → xl → comfortable, lands on the same coordinates. That is
+-- the guard the tutorial pad needed — its DP centres were multiplied by density
+-- on every align until they reached ~1e15.
+function rescaleLayoutToPitch(newPitchDp)
+	local target = tonumber(newPitchDp)
+	if target == nil or target < 8 then
+		return false
+	end
+	local currentDp = tonumber(defaults.gridXwidth)
+	if currentDp == nil or currentDp < 1 then
+		currentDp = (gridXwidth or 45 * density) / density
+	end
+	local factor = target / currentDp
+	if math.abs(factor - 1) < 0.001 then
+		return true
+	end
+	local targets = layoutTargets()
+	if #targets == 0 then
+		return false
+	end
+	local minX, minY = targets[1].data.x, targets[1].data.y
+	for i = 1, #targets do
+		if targets[i].data.x < minX then minX = targets[i].data.x end
+		if targets[i].data.y < minY then minY = targets[i].data.y end
+	end
+	for i = 1, #targets do
+		local b = targets[i]
+		b.data.x = minX + (b.data.x - minX) * factor
+		b.data.y = minY + (b.data.y - minY) * factor
+		b:updateRect(statusoffset)
+	end
+	return true
+end
+
+-- Set the snap lattice, in dp, both directions. Same two assignments the editor's
+-- grid-spacing callbacks make; pulled out so a size change can move the pitch with
+-- the tiles instead of leaving them to overlap. Play mode has no manager canvas.
+function setGridPitch(dp)
+	local v = tonumber(dp)
+	if v == nil or v < 8 then
+		return false
+	end
+	gridXwidth = v * density
+	gridYwidth = v * density
+	defaults.gridXwidth = v
+	defaults.gridYwidth = v
+	if manage == true and managerCanvas ~= nil then
+		drawManagerGrid()
+	end
+	return true
+end
+
+function applyLayoutSizePreset(preset)
+	if view == nil or view:getWidth() <= 0 then
+		return false
+	end
+	local p = tostring(preset or "")
+	p = string.lower(p:match("^%s*(.-)%s*$") or p)
+	if p == "fit" then p = "fit_square" end
+	if p == "extra_large" or p == "extralarge" or p == "extra large" then
+		p = "xl"
+	end
+
+	-- No tidyButtonLayout here. Resizing must not re-flow: tidy sorts the tiles
+	-- into reading order and re-lays them across the screen, which destroys any
+	-- arrangement that means something — a compass rose most of all. Growing the
+	-- tiles without growing the lattice is the other half of the same bug (72dp
+	-- tiles on a 45dp pitch overlap by 27dp), so the pitch moves with the size
+	-- and the tiles move with the pitch.
+	local named = { compact = 32, comfortable = 42, large = 56, xl = 72 }
+	local size = named[p]
+	if size ~= nil then
+		rescaleLayoutToPitch(size + 3)
+		setGridPitch(size + 3)
+		applyButtonSize(size, size)
+	elseif p == "fit_square" then
+		local cell = fitCellForScreen(true)
+		if cell ~= nil then
+			rescaleLayoutToPitch(cell)
+		end
+		fitGridToScreen(true)
+	else
+		return false
+	end
+	PluginXCallS("setLayoutSizePreset", p)
+	return true
+end
+
+-- Options → Button → Button size picked a new entry. The service owns the
+-- stored value; this just applies it to whatever set is on screen, pack or
+-- hand-made, without re-flowing it.
+function applyLayoutSizePresetCmd(args)
+	local preset = args ~= nil and tostring(args) or ""
+	if preset == "" then
+		return
+	end
+	pcall(function() applyLayoutSizePreset(preset) end)
+end
+
+-- Called after installPack / applyLayoutWizardFinish loads the chosen set, to
+-- dismiss the wizard: Apply keeps it open until this fires so a full skip
+-- (overwrite=false / reserved) does not look like success.
+--
+-- The size argument is ignored, deliberately. This used to call
+-- applyLayoutSizePreset, which ran tidyButtonLayout — a re-flow of every tile
+-- into reading order across the screen width. It undid the geometry the service
+-- had just built and is what turned the compass rose into
+-- "NW N NE INV / S SE EXITS U": the bearings stopped matching the positions
+-- because the positions had been thrown away. doInstallBatch now rebuilds each
+-- pack from its canonical DP table at the chosen pitch and places it, so by the
+-- time this runs the set on screen is already the right size in the right shape.
+function onLayoutPackInstalled(args)
+	layoutWizardDialogOpen = false
+	pcall(function()
+		ensureLayoutWizardModule().dismissAfterApply()
+	end)
+end
+
+function showLayoutPackList(data)
+	local packs = loadSerialized(data, "the layout pack list")
+	if packs == nil then
+		return
+	end
+	cachedLayoutPacks = packs
+	tryPresentLayoutWizard()
+end
+
+function showExistingButtonSetNames(data)
+	local names = loadSerialized(data, "existing button set names")
+	if names == nil then
+		cachedExistingSetNames = {}
+	else
+		-- Accept either a list {"a","b"} or a map {a=count,...} from getButtonSetList shape.
+		local list = {}
+		local n = #names
+		if n > 0 then
+			for i = 1, n do
+				if names[i] ~= nil and tostring(names[i]) ~= "" then
+					list[#list + 1] = tostring(names[i])
+				end
+			end
+		else
+			for k, _ in pairs(names) do
+				if k ~= nil and tostring(k) ~= "" then
+					list[#list + 1] = tostring(k)
+				end
+			end
+			table.sort(list)
+		end
+		cachedExistingSetNames = list
+	end
+	tryPresentLayoutWizard()
+end
+
+function showLayoutWizardState(data)
+	local state = loadSerialized(data, "the layout wizard state")
+	if state == nil then
+		return
+	end
+	cachedWizardState = state
+	if type(state.existingNames) == "table" then
+		cachedExistingSetNames = state.existingNames
+	end
+	-- Options / command path sets the request flag; soft-prompt Open does too.
+	layoutWizardShowRequested = true
+	tryPresentLayoutWizard()
+end
+
+function showLayoutWizard(args)
+	layoutWizardShowRequested = true
+	-- Re-fetch names so collision warnings stay current across re-entry.
+	cachedExistingSetNames = nil
+	if type(args) == "string" and args ~= "" then
+		local state = loadSerialized(args, "layout wizard args")
+		if state ~= nil then
+			cachedWizardState = state
+			if type(state.packs) == "table" then
+				cachedLayoutPacks = state.packs
+			end
+			if type(state.existingNames) == "table" then
+				cachedExistingSetNames = state.existingNames
+			end
+			tryPresentLayoutWizard()
+			return
+		end
+	end
+	if cachedLayoutPacks == nil then
+		PluginXCallS("getLayoutPackList", "")
+	end
+	PluginXCallS("getExistingButtonSetNames", "")
+	PluginXCallS("getLayoutWizardState", "")
+end
+
+-- First-run soft prompt before opening the full wizard.
+function showLayoutWizardOffer(args)
+	if mContext == nil then
+		return
+	end
+	if layoutWizardSoftPrompt ~= nil then
+		pcall(function() layoutWizardSoftPrompt:dismiss() end)
+		layoutWizardSoftPrompt = nil
+	end
+	local builder = luajava.newInstance("android.app.AlertDialog$Builder", mContext)
+	builder:setTitle("Button layout")
+	builder:setMessage(
+		"This is the first launch of this MUD — the button layout wizard can help set up your buttons.")
+	builder:setPositiveButton("Open wizard", luajava.createProxy(
+		"android.content.DialogInterface$OnClickListener", {
+		onClick = function(d, which)
+			layoutWizardSoftPrompt = nil
+			showLayoutWizard("")
+		end
+	}))
+	builder:setNegativeButton("Not now", luajava.createProxy(
+		"android.content.DialogInterface$OnClickListener", {
+		onClick = function(d, which)
+			layoutWizardSoftPrompt = nil
+			PluginXCallS("clearLayoutWizardPending", "")
+		end
+	}))
+	builder:setOnCancelListener(luajava.createProxy(
+		"android.content.DialogInterface$OnCancelListener", {
+		onCancel = function(d)
+			layoutWizardSoftPrompt = nil
+			PluginXCallS("clearLayoutWizardPending", "")
+		end
+	}))
+	layoutWizardSoftPrompt = builder:create()
+	layoutWizardSoftPrompt:show()
+end
+
+-- The service declined to show the offer for a reason that may not hold next
+-- time (offline session). Un-latch so a later trigger can try again.
+function releaseLayoutWizardOffer(args)
+	layoutWizardOffered = false
+end
+
+function maybeOfferLayoutWizard()
+	local opts = buttonWindowOptions or options
+	if opts == nil then
+		return
+	end
+	if not layoutPendingTruthy(opts.layout_wizard_pending) then
+		return
+	end
+	if layoutWizardOffered then
+		return
+	end
+	if view == nil or view:getWidth() <= 0 then
+		return
+	end
+	-- Latch before the service round-trip so loadButtons/loadOptions/OnSizeChanged
+	-- cannot queue three offers. Cleared only when pending goes false→true again.
+	layoutWizardOffered = true
+	PluginXCallS("offerLayoutWizardIfPending", "")
 end
 
 function drawManagerGrid()
 		local c = managerCanvas
 		local width = view:getWidth()
 		local height = view:getHeight()
-		--Note("starting draw")
-		c:drawRect(0,0,width,height,cpaint)
-		--Note("canvas is not null")
-		c:drawARGB(manageropacity,0x0A,0x0A,0x0A)
-		--draw dashed lines.
+		-- Opaque black so game text does not show through while editing.
+		c:drawRect(0,0,width,height,managerBgPaint)
+		-- Trim the ends of the guides so they stop short of the screen's rounded
+		-- corners instead of disappearing into them. The lines keep their
+		-- positions, because those positions are what they mean - a guide moved
+		-- inward would be pointing at the wrong snap. Only their extents change.
+		-- Padding the whole window was tried first and cost about 47px of game
+		-- text on each side, which is far too much for a drawing aid.
+		local edge = 10 * density
 		local times = width / gridXwidth
 		for x=1,times do
-			c:drawLine( gridXwidth*x,0,gridXwidth*x,height,dpaint)
+			local gx = gridXwidth*x
+			if gx >= edge and gx <= width - edge then
+				c:drawLine(gx,statusoffset + edge,gx,height - edge,dpaint)
+			end
 		end
-		
-		times = height / gridYwidth
+
+		times = (height - statusoffset) / gridYwidth
 		for y=1,times do
-			c:drawLine(0,gridYwidth*y,width,gridYwidth*y,dpaint)
+			local gy = statusoffset + gridYwidth*y
+			if gy <= height - edge then
+				c:drawLine(edge,gy,width - edge,gy,dpaint)
+			end
 		end
 
 end
@@ -794,8 +1987,10 @@ local buttonSetListDialog --need this
 
 function showButtonList(data)
 	--Note(data)
-	setdata = loadstring(data)()
-	
+	local loaded = loadSerialized(data, "the button set list")
+	if(loaded == nil) then return end
+	setdata = loaded
+
 	--launch the new editor
 	
 	--for key,value in pairs(luajava) do
@@ -803,8 +1998,8 @@ function showButtonList(data)
 	--end
 	if(buttonSetListDialog == nil) then
 		buttonSetListDialog = require("buttonlist")
-		buttonSetListDialog.init(mContext)
 	end
+	buttonSetListDialog.init(mContext)
 	--Note("Showing new list\n")
 	--buttonSetListDialog.init()
 	buttonSetListDialog.showList(setdata,lastLoadedSet)
@@ -814,8 +2009,9 @@ end
 
 function updateButtonListDialog(data)
 	--Note("\nConfirmingDelete")
-	local incoming = loadstring(data)()
-	
+	local incoming = loadSerialized(data, "the updated button set list")
+	if(incoming == nil) then return end
+
 	buttonSetListDialog.updateButtonListDialog(incoming)
 end
 
@@ -840,12 +2036,31 @@ function buttonOptions()
   editorValues.x = 0
   editorValues.y = 0  
   
-  editorValues.gridX = gridXwidth / density
-  editorValues.gridY = gridYwidth / density
+  -- Rounded: after a Fit the grid is a whole number of pixels, which divides
+  -- back into something like 39.272727dp and reads as noise in the dialog.
+  editorValues.gridX = math.floor(gridXwidth / density + 0.5)
+  editorValues.gridY = math.floor(gridYwidth / density + 0.5)
   editorValues.gridOpacity = manageropacity
   editorValues.gridIntersectionTest = intersectMode
   editorValues.gridSnap = gridsnap
-  
+  editorValues.showGestureHints = options.show_gesture_hints == true
+    or options.show_gesture_hints == "true"
+    or options.show_gesture_hints == "1"
+    or options.show_gesture_hints == nil
+  editorValues.chromeGestures = options.chrome_gestures or ""
+  editorValues.showSwipePreview = options.show_swipe_preview == true
+    or options.show_swipe_preview == "true"
+    or options.show_swipe_preview == "1"
+    or options.show_swipe_preview == nil
+
+  local editorSnapshot = {
+    gridsnap = gridsnap,
+    gridXwidth = gridXwidth,
+    gridYwidth = gridYwidth,
+    manageropacity = manageropacity,
+    intersectMode = intersectMode,
+    showGestureHints = editorValues.showGestureHints
+  }
 
   local editorOptionsDialog = require("editoroptionsdialog")
   editorOptionsDialog.init(mContext)
@@ -902,14 +2117,22 @@ function buttonOptions()
      
     end
     
-    defaults.width = tmp.width
-    defaults.height = tmp.height
-    defaults.primaryColor = tmp.normalColor
-    defaults.flipColor = tmp.flipColor
-    defaults.selectedColor = tmp.pressedColor
-    defaults.labelColor = tmp.normalLabelColor
-    defaults.flipLabelColor = tmp.pressedLabelColor
-    defaults.labelSize = tmp.labelSize
+    -- The defaults editor names its colours differently from the set data, and
+    -- hands back nothing at all when it was never opened -- Done alone arrives
+    -- with the values the dialog started from. Without a fallback every plain
+    -- Done wrote nil here, and since `defaults` inherits from BUTTONSET_DATA a
+    -- nil silently reverts to the factory blue/green/red, taking with it every
+    -- button whose own colour was cleared just above for matching the default.
+    -- pressedLabelColor was worse: nothing produces that name, so the flip
+    -- label colour reset on every Done.
+    defaults.width = tmp.width or defaults.width
+    defaults.height = tmp.height or defaults.height
+    defaults.primaryColor = tmp.normalColor or tmp.primaryColor or defaults.primaryColor
+    defaults.flipColor = tmp.flipColor or defaults.flipColor
+    defaults.selectedColor = tmp.pressedColor or tmp.selectedColor or defaults.selectedColor
+    defaults.labelColor = tmp.normalLabelColor or tmp.labelColor or defaults.labelColor
+    defaults.flipLabelColor = tmp.flipLabelColor or defaults.flipLabelColor
+    defaults.labelSize = tmp.labelSize or defaults.labelSize
     
     for i=1,#buttons do
       local b = buttons[i]
@@ -923,6 +2146,39 @@ function buttonOptions()
   end)
   editorOptionsDialog.setGridSnapCallback(function(v)
     gridsnap = v
+  end)
+  -- Live grid feedback: the options panel is a bottom sheet so spacing and opacity
+  -- sliders can be watched on the grid behind it. Report size/grid changes back
+  -- into the dialog when a tool cannot be seen without closing settings.
+  -- becameDefault is passed straight through: the dialog shows the size that
+  -- was applied either way, but only adopts it as the set default when the
+  -- change really was set-wide.
+  local function reportEditorState(w, h, becameDefault)
+    editorOptionsDialog.refreshValues({
+      gridX = math.floor(gridXwidth / density + 0.5),
+      gridY = math.floor(gridYwidth / density + 0.5),
+      width = w,
+      height = h,
+      becameDefault = becameDefault
+    })
+  end
+
+  -- Layout tools. Each acts on the selection when there is one, otherwise on
+  -- every button, which is what "apply to all" means with nothing selected.
+  editorOptionsDialog.setApplySizeCallback(function(w, h)
+    local aw, ah, becameDefault = applyButtonSize(w, h)
+    reportEditorState(aw, ah, becameDefault)
+  end)
+  editorOptionsDialog.setTidyLayoutCallback(function(columns)
+    tidyButtonLayout(columns)
+    reportEditorState()
+  end)
+  editorOptionsDialog.setFitGridCallback(function(square)
+    local aw, ah, becameDefault = fitGridToScreen(square)
+    reportEditorState(aw, ah, becameDefault)
+  end)
+  editorOptionsDialog.setChromeGesturesCallback(function(v)
+    PluginXCallS("setChromeGestures", v ~= nil and v or "")
   end)
   editorOptionsDialog.setGridXSpacingCallback(function(v)
     gridXwidth = v*density
@@ -944,6 +2200,29 @@ function buttonOptions()
   end)
   editorOptionsDialog.setGridSnapTestCallback(function(v)
     intersectMode = v
+  end)
+  editorOptionsDialog.setShowGestureHintsCallback(function(v)
+    -- PluginXCallS(fn, data) only carries one data string — call the setter directly.
+    PluginXCallS("setShowGestureHints", v and "true" or "false")
+    buttonShowHints = v and true or false
+    drawButtons()
+    view:invalidate()
+  end)
+  editorOptionsDialog.setShowSwipePreviewCallback(function(v)
+    PluginXCallS("setShowSwipePreview", v and "true" or "false")
+    buttonShowSwipePreview = v and true or false
+    -- Nothing to redraw: the arrow only exists while a finger is down.
+  end)
+  editorOptionsDialog.setEditorCancelCallback(function()
+    gridsnap = editorSnapshot.gridsnap
+    gridXwidth = editorSnapshot.gridXwidth
+    gridYwidth = editorSnapshot.gridYwidth
+    manageropacity = editorSnapshot.manageropacity
+    intersectMode = editorSnapshot.intersectMode
+    dpaint:setAlpha(manageropacity)
+    drawManagerGrid()
+    drawButtons()
+    view:invalidate()
   end)
   
   editorOptionsDialog.showDialog(editorValues)
@@ -980,14 +2259,165 @@ dash = luajava.newInstance("android.graphics.DashPathEffect",farray,Float:floatV
 Style = luajava.bindClass("android.graphics.Paint$Style")
 dpaint:setStyle(Style.STROKE)
 
+MAX_ACCORDION_CHILDREN = 5
+
+local function accordionStackVertical(dir, layout)
+	if layout == "vertical" then
+		return true
+	end
+	if layout == "horizontal" then
+		return false
+	end
+	return dir ~= "right" and dir ~= "left"
+end
+
+local function accordionChildCoords(parent, index, childW, childH)
+	local dir = parent.data.accordionDirection
+	local layout = parent.data.accordionChildLayout or "along"
+	local gap = 3 * density
+	local px = parent.data.x
+	local py = parent.data.y
+	local parentHalfW = (parent.data.width / 2) * density
+	local parentHalfH = (parent.data.height / 2) * density
+	local childHalfW = (childW / 2) * density
+	local childHalfH = (childH / 2) * density
+	local childStepV = childH * density + gap
+	local childStepH = childW * density + gap
+	local stackV = accordionStackVertical(dir, layout)
+	local count = math.min(#parent.data.accordionChildren, MAX_ACCORDION_CHILDREN)
+	local alongStep = stackV and childStepV or childStepH
+	local alongOffset = (index - 1) * alongStep
+	local crossOffset = 0
+	if not stackV and (dir == "down" or dir == "up") then
+		crossOffset = (index - 1) * childStepH - (count - 1) * childStepH * 0.5
+	elseif stackV and (dir == "left" or dir == "right") then
+		crossOffset = (index - 1) * childStepV - (count - 1) * childStepV * 0.5
+	end
+	if dir == "down" then
+		if stackV then
+			return px, py + parentHalfH + gap + childHalfH + alongOffset
+		end
+		return px + crossOffset, py + parentHalfH + gap + childHalfH
+	elseif dir == "up" then
+		if stackV then
+			return px, py - parentHalfH - gap - childHalfH - alongOffset
+		end
+		return px + crossOffset, py - parentHalfH - gap - childHalfH
+	elseif dir == "right" then
+		if stackV then
+			return px + parentHalfW + gap + childHalfW, py + crossOffset
+		end
+		return px + parentHalfW + gap + childHalfW + alongOffset, py
+	elseif dir == "left" then
+		if stackV then
+			return px - parentHalfW - gap - childHalfW, py + crossOffset
+		end
+		return px - parentHalfW - gap - childHalfW - alongOffset, py
+	end
+	return px, py
+end
+
+function collapseAccordion(parent, skipRedraw)
+	if parent == nil then
+		return
+	end
+	parent.expanded = false
+	parent.accordionOverlay = nil
+	if not skipRedraw then
+		drawButtons()
+		view:invalidate()
+	end
+end
+
+function collapseAllAccordions(skipRedraw)
+	for i = 1, #buttons do
+		if buttons[i].expanded then
+			collapseAccordion(buttons[i], true)
+		end
+	end
+	if not skipRedraw then
+		drawButtons()
+		view:invalidate()
+	end
+end
+
+function buildAccordionOverlay(parent)
+	local overlay = {}
+	local childW = parent.data.width
+	local childH = parent.data.height
+	local count = math.min(#parent.data.accordionChildren, MAX_ACCORDION_CHILDREN)
+	for i = 1, count do
+		local child = parent.data.accordionChildren[i]
+		local cx, cy = accordionChildCoords(parent, i, childW, childH)
+		local childData = {
+			x = cx,
+			y = cy,
+			width = childW,
+			height = childH,
+			label = child.label or ("+" .. i),
+			command = child.command or "",
+			primaryColor = parent.data.primaryColor,
+			selectedColor = parent.data.selectedColor,
+			labelColor = parent.data.labelColor,
+			labelSize = parent.data.labelSize
+		}
+		local btn = BUTTON:new(childData, density)
+		btn.isAccordionChild = true
+		btn.accordionParent = parent
+		table.insert(overlay, btn)
+	end
+	return overlay
+end
+
+function expandAccordion(parent, skipRedraw)
+	collapseAllAccordions(true)
+	parent.expanded = true
+	parent.accordionOverlay = buildAccordionOverlay(parent)
+	if not skipRedraw then
+		drawButtons()
+		view:invalidate()
+	end
+end
+
+function isAccordionCloseHit(parent, x, y)
+	if parent == nil or not parent.expanded or parent.data.accordionAutoClose ~= false then
+		return false
+	end
+	local rect = parent.rect
+	local closeSize = 14 * density
+	local left = rect.left
+	local top = rect.top
+	return x >= left and x <= left + closeSize and y >= top and y <= top + closeSize
+end
+
 dpaint:setPathEffect(dash)
 dpaint:setStrokeWidth(2)
 
 --Style = luajava.bindClass("android.graphics.Paint$Style")
+-- A "show only with keyboard" button is a keyboard assistant, so it has no
+-- business sitting in the grid while there is no keyboard. It disappears from
+-- the grid too, not just from the floating layer -- otherwise the grid copy
+-- stays put and reads as the floating one refusing to hide.
+--
+-- Still drawn while editing: the player has to be able to find it to change it.
+-- "Always visible" floaters are untouched and keep their grid copy.
+function isKeyboardOnlyFloater(b)
+	if manage == true then
+		return false
+	end
+	local d = b ~= nil and b.data or nil
+	if d == nil then
+		return false
+	end
+	return d.floating == true and d.floatMode == "keyboard"
+end
+
 function drawButtons()
 	local canvas = buttonCanvas
+	if canvas == nil then return end
 	height = view:getHeight()
 	width = view:getWidth()
+	if width <= 0 or height <= 0 then return end
 
 	--canvas:clearCanvas()
 	canvas:drawRect(0,0,width,height,cpaint)
@@ -1000,10 +2430,18 @@ function drawButtons()
 	--for i,b in pairs(buttons) do
 		local b = buttons[i]
 		----Note("DRAWING BUTTON"..i)
-		if(b.selected) then
+		if isKeyboardOnlyFloater(b) then
+			-- skip: lives above the keyboard, or nowhere
+		elseif(b.selected) then
 			b:draw(1,canvas)
 		else
 			b:draw(0,canvas)
+		end
+		if b.expanded and b.accordionOverlay ~= nil then
+			for j = 1, #b.accordionOverlay do
+				local child = b.accordionOverlay[j]
+				child:draw(0, canvas)
+			end
 		end
 		--counter = counter + 1
 	end
@@ -1023,7 +2461,7 @@ function drawButtonsNoSelected()
 	--end
 
 	for i,b in pairs(buttons) do
-		if(b.selected ~= true) then
+		if(b.selected ~= true and not isKeyboardOnlyFloater(b)) then
 			b:draw(0,buttonCanvas)
 		end
 	end
@@ -1048,6 +2486,9 @@ MotionEvent = luajava.bindClass("android.view.MotionEvent")
 ACTION_MOVE = MotionEvent.ACTION_MOVE
 ACTION_DOWN = MotionEvent.ACTION_DOWN
 ACTION_UP = MotionEvent.ACTION_UP
+ACTION_CANCEL = MotionEvent.ACTION_CANCEL
+ACTION_POINTER_DOWN = MotionEvent.ACTION_POINTER_DOWN
+ACTION_POINTER_UP = MotionEvent.ACTION_POINTER_UP
 prevevent = 0;
 
 dragmoving = false
@@ -1116,6 +2557,9 @@ counter = 0
 
 function addButton(pX,pY) 
 	local newb = BUTTON:new({x=pX,y=pY,label=""},density)
+	pX, pY = clampLogicalPosition(pX, pY, newb)
+	newb.data.x = pX
+	newb.data.y = pY
 	--newb.x = x
 	--newb.y = y
 	--next two lines seem to be messing with the defaults.
@@ -1133,11 +2577,27 @@ end
 
 function buttonTouched(x,y)
 	for i=1,#buttons do
+		local b = buttons[i]
+		if b.expanded and b.accordionOverlay ~= nil then
+			for j = #b.accordionOverlay, 1, -1 do
+				local child = b.accordionOverlay[j]
+				if child.rect:contains(x, y) then
+					return true, child, i
+				end
+			end
+			if isAccordionCloseHit(b, x, y) then
+				return true, b, i
+			end
+		end
+	end
+	for i=1,#buttons do
 	--for i,b in pairs(buttons) do
 		local b = buttons[i]
-		local z = b.rect
-		if(z:contains(x,y)) then
-			return true,b,i
+		if not isKeyboardOnlyFloater(b) then
+			local z = b.rect
+			if(z:contains(x,y)) then
+				return true,b,i
+			end
 		end
 	end
 	return false
@@ -1156,40 +2616,19 @@ buttonLayer = nil
 buttonCanvas = nil
 draw = false
 
-statusHidden = IsStatusBarHidden()
-if(statusHidden) then
-	statusoffset = GetStatusBarHeight()
-end
 Integer = luajava.bindClass("java.lang.Integer")
 function OnSizeChanged(w,h,oldw,oldh)
+	w = tonumber(w) or 0
+	h = tonumber(h) or 0
+	oldw = tonumber(oldw) or 0
+	oldh = tonumber(oldh) or 0
 	debugString("Button Window starting View.OnSizeChanged()")
-	if(w == 0 and h == 0) then
+	if w <= 0 or h <= 0 then
 		draw = false
 		return
 	end
-	
-	hiddenNow = IsStatusBarHidden()
-	if(statusHidden and not hiddenNow) then
-		statusoffset = 0
-	end
-	
-	if(not statusHidden and hiddenNow) then 
-		statusoffset = GetStatusBarHeight()
-	end
-	--Note("status offset is: "..statusoffset)
-	
-	
-	if(statusHidden ~= statusNow) then
-		for i=1,#buttons do
-			local b = buttons[i]
-			b:updateRect(statusoffset)
-		end
-	
-	end
-	
-	statusHidden = hiddenNow
-	
-	--Note("status offset is: "..statusoffset)
+
+	refreshStatusOffset(true)
 	local ccl = luajava.bindClass("android.graphics.Color")
 	local colord = ccl:argb(0x88,0x00,0x00,0xFF)
 	
@@ -1214,7 +2653,12 @@ function OnSizeChanged(w,h,oldw,oldh)
 	end
 	
 	collectgarbage("collect")
-	
+
+	if view:getWidth() <= 0 or view:getHeight() <= 0 then
+		draw = false
+		return
+	end
+
 	buttonLayer = Bitmap:createBitmap(view:getWidth(),view:getHeight(),BitmapConfig.ARGB_8888)
 	buttonCanvas = luajava.newInstance("android.graphics.Canvas",buttonLayer)
 	
@@ -1224,12 +2668,18 @@ function OnSizeChanged(w,h,oldw,oldh)
 	
 
 	
-	revertButtonData.x = w - revertButtonData.width*2
-	revertButtonData.y = h - revertButtonData.height*2
-	revertButton:updateRect(statusoffset)
-	
+	positionRevertButton(w, h)
+
+	-- The view just changed size, so statusoffset may have moved under every
+	-- button; none of these rects can be trusted.
+	clampAllButtons(true)
 	drawButtons()
 	draw = true
+
+	-- First real size: offer the layout wizard once if the profile is pending.
+	if oldw == 0 and w > 0 then
+		maybeOfferLayoutWizard()
+	end
 	
 	debugString("Button Window ending View.onSizeChanged()")
 end
@@ -1247,11 +2697,16 @@ function OnDraw(canvas)
 	--canvas:save()
 	--canvas:translate(0,statusoffset)
 
-	if(manage and drawManagerLayer) then
+	-- Both layers are recycled and set to nil by OnDestroy, and a frame can
+	-- still arrive before they are rebuilt - Reload settings does exactly that.
+	-- drawBitmap on a nil layer threw out of OnDraw on every frame afterwards,
+	-- which filled the window with the same NullPointerException. A frame with
+	-- nothing to draw is a frame to skip, not an error to report.
+	if(manage and drawManagerLayer and managerLayer ~= nil) then
 		canvas:drawBitmap(managerLayer,0,0,nil)
 	end
-	
-	if(draw) then
+
+	if(draw and buttonLayer ~= nil) then
 		canvas:drawBitmap(buttonLayer,0,0,nil)
 	end
 	
@@ -1310,6 +2765,10 @@ function OnDestroy()
 		--Note("canvas to nil")
 		buttonCanvas = nil
 	end
+	-- Keep the flags with the layers they describe. Leaving draw true while the
+	-- bitmap is gone is what made the next frame throw.
+	draw = false
+	drawManagerLayer = false
 	--Note("finished destroying window")
 end
 
@@ -1338,6 +2797,16 @@ WRAP_CONTENT = LinearLayoutParams.WRAP_CONTENT
     This is called from the buttoneditor module to process the new button data
     Leave this global
 ]]
+local function resolveButtonColor(chosen, defaultColor)
+	if chosen == nil then
+		return nil
+	end
+	if tonumber(chosen) == tonumber(defaultColor) then
+		return nil
+	end
+	return chosen
+end
+
 function buttonEditorDone(data)
 	--apply the settings out.
 	
@@ -1355,19 +2824,49 @@ function buttonEditorDone(data)
 		tmp.data.width = data.width
 		tmp.data.labelSize = data.labelSize
 		
-		tmp.data.primaryColor = data.normalColor
-		tmp.data.flipColor = data.flipColor
-		tmp.data.selectedColor = data.pressedColor
-		tmp.data.labelColor = data.normalLabelColor
-		tmp.data.flipLabelColor = data.flipLabelColor
+		tmp.data.primaryColor = resolveButtonColor(data.normalColor, defaults.primaryColor)
+		tmp.data.flipColor = resolveButtonColor(data.flipColor, defaults.flipColor)
+		tmp.data.selectedColor = resolveButtonColor(data.pressedColor, defaults.selectedColor)
+		tmp.data.labelColor = resolveButtonColor(data.normalLabelColor, defaults.labelColor)
+		tmp.data.flipLabelColor = resolveButtonColor(data.flipLabelColor, defaults.flipLabelColor)
 		
 		tmp.data.command = data.cmd
 		tmp.data.label = data.label
 		tmp.data.flipLabel = data.flipLabel
 		tmp.data.flipCommand = data.flipCmd
+		tmp.data.holdCommand = data.holdCommand or ""
+		tmp.data.swipeUpCommand = data.swipeUpCommand or ""
+		tmp.data.swipeDownCommand = data.swipeDownCommand or ""
+		tmp.data.swipeLeftCommand = data.swipeLeftCommand or ""
+		tmp.data.swipeRightCommand = data.swipeRightCommand or ""
+		tmp.data.swipeUpLeftCommand = data.swipeUpLeftCommand or ""
+		tmp.data.swipeUpRightCommand = data.swipeUpRightCommand or ""
+		tmp.data.swipeDownLeftCommand = data.swipeDownLeftCommand or ""
+		tmp.data.swipeDownRightCommand = data.swipeDownRightCommand or ""
+		tmp.data.showGestureLabel = data.showGestureLabel ~= false
+		
+		tmp.data.accordionDirection = data.accordionDirection or ""
+		tmp.data.accordionChildren = data.accordionChildren or {}
+		tmp.data.accordionTrigger = data.accordionTrigger or "tap"
+		tmp.data.accordionHoldMs = tonumber(data.accordionHoldMs) or 450
+		tmp.data.accordionChildLayout = data.accordionChildLayout or "along"
+		if data.accordionAutoClose == nil then
+			tmp.data.accordionAutoClose = true
+		else
+			tmp.data.accordionAutoClose = data.accordionAutoClose
+		end
 		
 		tmp.data.name = data.name
 		tmp.data.switchTo = data.target
+
+		tmp.data.floating = data.floating == true
+		local floatMode = data.floatMode
+		if floatMode ~= "keyboard" then
+			floatMode = "always"
+		end
+		tmp.data.floatMode = floatMode
+		tmp.data.floatRound = data.floatRound == true
+		tmp.data.floatFrame = data.floatFrame == true
 		
 		tmp:updateRect(statusoffset)
 		--Note("EDITING SINGLE BUTTON AFTER BUTTON:"..tmp.data.height)
@@ -1398,23 +2897,23 @@ function buttonEditorDone(data)
 				end
 				
 				if(data.normalColor ~= editorValues.primaryColor) then
-					b.data.primaryColor = data.normalColor
+					b.data.primaryColor = resolveButtonColor(data.normalColor, defaults.primaryColor)
 				end
 				
 				if(data.pressedColor ~= editorValues.selectedColor) then
-					b.data.selectedColor = data.pressedColor
+					b.data.selectedColor = resolveButtonColor(data.pressedColor, defaults.selectedColor)
 				end
 				
 				if(data.flipColor ~= editorValues.flipColor) then
-					b.data.flipColor = data.flipColor
+					b.data.flipColor = resolveButtonColor(data.flipColor, defaults.flipColor)
 				end
 				
 				if(data.normalLabelColor ~= editorValues.labelColor) then
-					b.data.labelColor = data.normalLabelColor
+					b.data.labelColor = resolveButtonColor(data.normalLabelColor, defaults.labelColor)
 				end
 				
 				if(data.flipLabelColor ~= editorValues.flipLabelColor) then
-					b.data.flipLabelColor = data.flipLabelColor
+					b.data.flipLabelColor = resolveButtonColor(data.flipLabelColor, defaults.flipLabelColor)
 				end
 				
 				b:updateRect(statusoffset)
@@ -1424,6 +2923,7 @@ function buttonEditorDone(data)
 	
 	drawButtons()
 	view:invalidate()
+	notifyFloatingButtonsChanged()
 end
 --[[END buttonEditorDone global callback]]
 normalColor = nil
@@ -1470,6 +2970,25 @@ function showEditorDialog()
 		editorValues.command = button.data.command
 		editorValues.flipLabel = button.data.flipLabel
 		editorValues.flipCommand = button.data.flipCommand
+		editorValues.holdCommand = button.data.holdCommand or ""
+		editorValues.swipeUpCommand = button.data.swipeUpCommand or ""
+		editorValues.swipeDownCommand = button.data.swipeDownCommand or ""
+		editorValues.swipeLeftCommand = button.data.swipeLeftCommand or ""
+		editorValues.swipeRightCommand = button.data.swipeRightCommand or ""
+		editorValues.swipeUpLeftCommand = button.data.swipeUpLeftCommand or ""
+		editorValues.swipeUpRightCommand = button.data.swipeUpRightCommand or ""
+		editorValues.swipeDownLeftCommand = button.data.swipeDownLeftCommand or ""
+		editorValues.swipeDownRightCommand = button.data.swipeDownRightCommand or ""
+		editorValues.showGestureLabel = button.data.showGestureLabel ~= false
+		editorValues.accordionDirection = button.data.accordionDirection or ""
+		editorValues.accordionChildren = button.data.accordionChildren or {}
+		editorValues.accordionTrigger = button.data.accordionTrigger or "tap"
+		editorValues.accordionHoldMs = button.data.accordionHoldMs or 450
+		editorValues.accordionChildLayout = button.data.accordionChildLayout or "along"
+		editorValues.accordionAutoClose = button.data.accordionAutoClose
+		if editorValues.accordionAutoClose == nil then
+			editorValues.accordionAutoClose = true
+		end
 		editorValues.name = button.data.name
 		--editorValues.name = "OMGANYTHING"
 		if(not editorValues.name) then editorValues.name = "" end
@@ -1485,6 +3004,13 @@ function showEditorDialog()
 		editorValues.labelSize = button.data.labelSize
 		editorValues.x = button.data.x
 		editorValues.y = button.data.y
+		editorValues.floating = button.data.floating == true
+		editorValues.floatMode = button.data.floatMode or "always"
+		if editorValues.floatMode ~= "keyboard" then
+			editorValues.floatMode = "always"
+		end
+		editorValues.floatRound = button.data.floatRound == true
+		editorValues.floatFrame = button.data.floatFrame == true
 		--Note("single editor loading:"..editorValues.x)
 		--Note("single editor loading:"..editorValues.y)
 	else 
@@ -1544,8 +3070,23 @@ function showEditorDialog()
 				end
 			end
 		end
+		-- Float fields are single-button only (like gestures/accordion).
+		editorValues.floating = false
+		editorValues.floatMode = "always"
+		editorValues.floatRound = false
+		editorValues.floatFrame = false
 	end
 	
+	editorValues.defaultPrimaryColor = defaults.primaryColor
+	editorValues.defaultSelectedColor = defaults.selectedColor
+	editorValues.defaultFlipColor = defaults.flipColor
+	editorValues.defaultLabelColor = defaults.labelColor
+	editorValues.defaultFlipLabelColor = defaults.flipLabelColor
+	editorValues.showGestureHints = buttonShowHints ~= false and buttonShowHints ~= "false"
+		and buttonShowHints ~= 0 and buttonShowHints ~= "0"
+	editorValues.showSwipePreview = buttonShowSwipePreview ~= false
+		and buttonShowSwipePreview ~= "false"
+		and buttonShowSwipePreview ~= 0 and buttonShowSwipePreview ~= "0"
 	
  local buttonEditor = require("buttoneditor")
  buttonEditor.init(mContext)
@@ -1571,7 +3112,21 @@ end
 
 function loadAndEditSet(data)
 	--Note("Loading and editing: "..data)
-	loadButtons(data)
+	-- Skip the play-mode notify from loadButtons; enterManagerMode hides floaters.
+	suppressFloatingNotify = true
+	local ok, loaded = pcall(loadButtons, data)
+	suppressFloatingNotify = false
+	if not ok then
+		error(loaded)
+	end
+	if loaded == false then
+		-- The payload did not decode, so `buttons` is still the previously
+		-- loaded set while the server has already moved current_set on. Opening
+		-- the editor here would let a Done write the old set's buttons over the
+		-- set the player asked to edit. loadButtons has already said what
+		-- happened.
+		return
+	end
 	enterManagerMode()
 	showeditormenu = true
 	PushMenuStack("onEditorBackPressed")
@@ -1649,7 +3204,7 @@ function setEditorDoneListener.onClick(v)
 		end
 		
 		if rawget(b.data,"labelColor") == defaults.labelColor then
-			rawset(b.data,"primaryColor",nil)
+			rawset(b.data,"labelColor",nil)
 		end
 		
 		if rawget(b.data,"flipLabelColor") == defaults.flipLabelColor then
@@ -1716,49 +3271,105 @@ end
 
 function loadOptions(data)
 	--Note("incoming options wad:"..data)
-	options = loadstring(data)()
-	buttonRoundness = tonumber(options.roundness) * density
+	local loaded = loadSerialized(data, "the button options")
+	if(loaded == nil) then
+		-- Nothing else in this file initialises `options`, so leaving it nil
+		-- would move the failure to the first performHapticPress.
+		options = options or {}
+		buttonWindowOptions = options
+		return
+	end
+	local prevPending = false
+	if buttonWindowOptions ~= nil then
+		prevPending = layoutPendingTruthy(buttonWindowOptions.layout_wizard_pending)
+	end
+	options = loaded
+	buttonWindowOptions = loaded
+	-- Any load that says "still pending" re-arms the auto-offer, so a second
+	-- brand new MUD opened in the same session gets the wizard too — the latch
+	-- is a duplicate-dialog guard, not a once-per-app-run switch. Never re-arm
+	-- while a prompt or the wizard itself is on screen, or answering one would
+	-- summon the next.
+	if layoutPendingTruthy(loaded.layout_wizard_pending)
+		and layoutWizardSoftPrompt == nil
+		and not layoutWizardDialogOpen then
+		layoutWizardOffered = false
+	end
+	-- Close / Not now / cancel all clear pending on the service, and that lands
+	-- back here: the wizard is demonstrably gone, so drop the flag.
+	if not layoutPendingTruthy(loaded.layout_wizard_pending) then
+		layoutWizardDialogOpen = false
+	end
+	-- 6 is the default declared in default_settings_*.xml (key "roundess").
+	buttonRoundness = (tonumber(options.roundness) or 6) * density
+	buttonShowHints = options.show_gesture_hints == true
+		or options.show_gesture_hints == "true"
+		or options.show_gesture_hints == "1"
+	-- nil counts as on: settings saved before this option existed should still
+	-- get the arrow rather than silently starting switched off.
+	-- The plugin's Lua runs in this process, so hand the bindings straight to the
+	-- chrome listeners instead of routing them back out through the service.
+	pcall(function()
+		local ChromeGesturesClass =
+			luajava.bindClass("com.resurrection.blowtorch2.lib.window.ChromeGestures")
+		ChromeGesturesClass:publish(options.chrome_gestures or "")
+	end)
+	buttonShowSwipePreview = options.show_swipe_preview == nil
+		or options.show_swipe_preview == true
+		or options.show_swipe_preview == "true"
+		or options.show_swipe_preview == "1"
 	--Note("options loaded, roundess="..buttonRoundness)
 	--clearButtons()
 	drawButtons()
 	view:invalidate()
+	-- First-run offer if options arrived after the view already has a size.
+	maybeOfferLayoutWizard()
 	--Note("loaded button options:"..options.auto_edit)
+end
+
+-- buttonserver.lua initialises the haptic options to numbers (0/1/2) and
+-- Plugin.pushOptionsToLua replays persisted values with pushString, so the same
+-- field is a number before the settings push and a string after it. Compare
+-- both forms, the way the show_gesture_hints / show_swipe_preview reads above
+-- already do.
+local function hapticIs(value, n)
+	return value == n or value == tostring(n)
 end
 
 function performHapticPress()
 	--Note("performing haptic press")
-	if(options.haptic_press == "2") then return end
-	
+	if(hapticIs(options.haptic_press, 2)) then return end
+
 	flags = 1
-	if(options.haptic_press == "1") then
+	if(hapticIs(options.haptic_press, 1)) then
 	--Note("overriding system")
 		flags = 3
 	end
-	
+
 	view:performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,flags)
 end
 
 function performHapticFlip()
 	--Note("performing haptic flip")
-	if(options.haptic_flip == "2") then return end
-	
+	if(hapticIs(options.haptic_flip, 2)) then return end
+
 	flags = 1
-	if(options.haptic_flip == "1") then
+	if(hapticIs(options.haptic_flip, 1)) then
 	--Note("overriding system")
 		flags = 3
 	end
-	
+
 	view:performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,flags)
 end
 
 function performHapticEdit()
-	if(options.haptic_edit == "2") then return end
-	
+	if(hapticIs(options.haptic_edit, 2)) then return end
+
 	flags = 1
-	if(options.haptic_edit == "1") then
+	if(hapticIs(options.haptic_edit, 1)) then
 		flags = 3
 	end
-	
+
 	view:performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,flags)
 end
 
@@ -1773,14 +3384,43 @@ revertButtonData.y = 100
 revertButton = BUTTON:new(revertButtonData,density)
 revertButtonSet = {}
 revertButtonSet[1] = revertButton
+
+-- Place BACK in the upper pad area (same band as starter buttons), not bottom-edge.
+function positionRevertButton(w, h)
+	w = tonumber(w) or (view and view:getWidth()) or 0
+	h = tonumber(h) or (view and view:getHeight()) or 0
+	if w <= 0 or h <= 0 then
+		return
+	end
+	local dens = density or GetDisplayDensity() or 1
+	local ab = tonumber(GetActionBarHeight()) or statusoffset or 0
+	local topPad = 88 * dens
+	local halfH = (revertButtonData.height / 2) * dens
+	revertButtonData.x = w / 2
+	revertButtonData.y = ab + topPad + halfH
+	local minY = halfH
+	local maxY = h - statusoffset - halfH
+	if minY > maxY then
+		minY = halfH
+		maxY = h - halfH
+	end
+	if revertButtonData.y < minY then revertButtonData.y = minY end
+	if revertButtonData.y > maxY then revertButtonData.y = maxY end
+	revertButton:updateRect(statusoffset)
+end
+
 function clearButtons()
 	if(buttonsCleared) then return end
 	buttonsCleared = true
 	revertset = buttons
+	positionRevertButton()
 	buttons = revertButtonSet
 	drawButtons()
 	suppress_editor = true
 	view:invalidate()
+	-- See revertButtons: the layer mirrors `buttons`, so a swap it is not told
+	-- about leaves floaters on screen that no longer belong to the set.
+	notifyFloatingButtonsChanged()
 end
 
 
@@ -1788,14 +3428,38 @@ function emptyButtons()
 	buttons = {}
 	drawButtons()
 	view:invalidate()
+	notifyFloatingButtonsChanged()
 end
 
+-- Every replacement of `buttons` has to tell the floating layer, because the
+-- layer mirrors this table and Java has no other way to know it changed.
+--
+-- This is what made keyboard-mode floaters vanish for good after a trip to
+-- another app: MainWindow.onPause calls clearButtons (buttons becomes the
+-- single BACK button), then onResume asks Lua to re-push the floaters
+-- *before* it calls restoreButtons — so the push described the cleared set,
+-- an empty list, and reverting afterwards said nothing. The floaters stayed
+-- gone until some other path notified, which is why opening the button editor
+-- and closing it brought them back.
 function revertButtons()
+	if(not buttonsCleared) then
+		return
+	end
 	buttonsCleared = false
 	buttons = revertset
 	drawButtons()
 	suppress_editor = false
 	view:invalidate()
+	notifyFloatingButtonsChanged()
+end
+
+function restoreButtons()
+	if(buttonsCleared) then
+		revertButtons()
+	else
+		drawButtons()
+		view:invalidate()
+	end
 end
 
 rootHolder = view:getParent()
@@ -1807,21 +3471,11 @@ editmenu = nil
 topMenuItem = nil
 function PopulateMenu(menu)
 	--debugPrint("in options menu populate")
-	
+
+		-- During button edit, Settings / Done / Cancel live on the FAB strip.
+		-- Overflow hides ⋮ while editing; when shown, ListPopupWindow now invokes
+		-- MenuItem click listeners (see MainWindow.showGameplayOptionsMenuNow).
 		if(showeditormenu) then
-			local settings = menu:add("Editor Options")
-			settings:setIcon(resLoader(respath,"settings.png"))
-			settings:setOnMenuItemClickListener(buttonsetSettingsClicked_cb)
-			local done = menu:add("Done")
-			done:setIcon(resLoader(respath,"done.png"))
-			done:setOnMenuItemClickListener(buttonsetMenuDoneClicked_cb)
-			local cancel = menu:add("Cancel")
-			cancel:setIcon(resLoader(respath,"cancel.png"))
-			cancel:setOnMenuItemClickListener(buttonsetCancelClicked_cb)
-			foo = function(item) item:setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS) end
-			pcall(foo,done)
-			pcall(foo,settings)
-			pcall(foo,cancel)
 			return
 		end
 		
@@ -1836,7 +3490,7 @@ function PopulateMenu(menu)
 		if(not pcall(foo,topMenuItem))  then
 			--Note("action bar not supported,android version < 3.0")
 		end
-		
+
 	--else
 	--	menu:add(topMenuItem)
 	--end
@@ -1844,10 +3498,15 @@ end
 
 buttonsetMenuClicked = {}
 function buttonsetMenuClicked.onMenuItemClick(item)
-    PluginXCallS("getButtonSetList","all")
+	buttonList()
 	return true
 end
 buttonsetMenuClicked_cb = luajava.createProxy("android.view.MenuItem$OnMenuItemClickListener",buttonsetMenuClicked)
+
+-- AddOptionCallback("buttonList", ...) and overflow case 401 call this.
+function buttonList()
+	PluginXCallS("getButtonSetList","all")
+end
 
 buttonsetMenuDoneClicked = {}
 function buttonsetMenuDoneClicked.onMenuItemClick(item)

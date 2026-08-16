@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extra text: drawer_top (content + bottom edge) or float (title + content + resize). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/extra_text_overlay_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#FF1A1A1A"
+    android:clickable="true"
+    android:focusable="true"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <LinearLayout
+        android:id="@+id/extra_text_body"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <!--
+          Float only: title / drag. Drawer keeps this GONE.
+
+          The bar is deliberately a lighter tone than the #FF1A1A1A body. It used
+          to be #FF111111, which on a black pane over black game text read as one
+          unbroken black rectangle: nothing said the top strip was a grab handle
+          or that there was a ✕ in it at all.
+        -->
+        <LinearLayout
+            android:id="@+id/extra_text_title_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="36dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:background="@color/extra_text_title_bar"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/extra_text_drag_handle"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:paddingLeft="4dp"
+                android:paddingRight="6dp"
+                android:text="☰"
+                android:textColor="@color/extra_text_grip"
+                android:textSize="16sp"
+                android:contentDescription="Drag window" />
+
+            <!--
+              match_parent, not wrap_content: this view carries the drag listener,
+              and at wrap_content it left ~8dp of dead strip above and below the
+              text right across the bar. Touches there reach the bar itself, which
+              has no listener, so the window did not move. Visible, you aim around
+              it; with the bar hidden (the per-slot paint switch) you cannot see
+              where to aim at all. gravity keeps the text vertically centred.
+            -->
+            <TextView
+                android:id="@+id/extra_text_title"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:text="Window"
+                android:textColor="@color/extra_text_title_text"
+                android:textSize="13sp" />
+
+            <ImageButton
+                android:id="@+id/extra_text_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:padding="6dp"
+                android:background="#00000000"
+                android:src="@drawable/ic_window_close"
+                android:contentDescription="Close window"
+                android:visibility="gone" />
+
+            <!-- Kept for ID stability; collapse UI removed. -->
+            <TextView
+                android:id="@+id/extra_text_collapse"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Float only: muted divider under title (matches input-bar chrome tone). -->
+        <View
+            android:id="@+id/extra_text_accent"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/game_chrome_edge"
+            android:visibility="gone" />
+
+        <!-- Text Window fills remaining height. clipChildren off so the copy
+             widget disc (drawn past the Window edges) is not cropped. -->
+        <FrameLayout
+            android:id="@+id/extra_text_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false" />
+    </LinearLayout>
+
+    <!--
+      Drawer resize: does NOT eat layout height (that looked like a fat bar).
+      Transparent hit strip over the bottom; 1dp line flush to the edge.
+      Float: GONE.
+    -->
+    <FrameLayout
+        android:id="@+id/extra_text_edge_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:layout_gravity="bottom"
+        android:background="@android:color/transparent"
+        android:visibility="gone"
+        android:contentDescription="Resize drawer height">
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_gravity="bottom"
+            android:background="@color/game_chrome_edge" />
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/extra_text_resize_handle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="bottom|end"
+        android:gravity="bottom|end"
+        android:paddingBottom="2dp"
+        android:paddingRight="4dp"
+        android:paddingEnd="4dp"
+        android:text="◢"
+        android:textColor="@color/extra_text_resize_grip"
+        android:textSize="22sp"
+        android:background="@color/extra_text_resize_plate"
+        android:visibility="gone"
+        android:elevation="4dp"
+        android:contentDescription="Resize floating window" />
+
+    <!-- Kept for ID stability; unused. -->
+    <FrameLayout
+        android:id="@+id/extra_text_edge_top"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:visibility="gone" />
+</FrameLayout>

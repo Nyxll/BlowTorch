@@ -11,12 +11,12 @@
 			android:key="ENCODING"
 			android:title="Encoding"
 			android:summary="The encoding used to draw and process text."
-			android:defaultValue="ISO-8859-1"/>	
+			android:defaultValue="UTF-8"/>	
 		<PreferenceScreen
 			android:key="INPUT_SCREEN"
 			android:title="Window"
 			android:summary="Options involved with the display of text or interactions with the window.">
-		<!-- <com.innovateanyway.btp.settings.SeekBarPreference
+		<!-- <com.resurrection.blowtorch2.lib.settings.SeekBarPreference
 			android:key="TEST_SEEK"
 			android:defaultValue="32"
 			android:title="Seek Bar"
@@ -28,7 +28,7 @@
 			android:summary="Options for highlighting web page URLs.">
 		<CheckBoxPreference
 			android:key="HYPERLINK_ENABLED"
-			android:summary="Make text that starts with http:// or www. a clickable link."
+			android:summary="Make http(s)://, www., and typical domain URLs clickable."
 			android:title="Enable Hyperlinks?"
 			android:defaultValue="true"/>
 		<ListPreference
@@ -40,14 +40,14 @@
 			android:defaultValue="highlight_color_bland_only"
 			android:dependency="HYPERLINK_ENABLED"
 			/>
-		<com.innovateanyway.btp.settings.ColorSwatchPreference
+		<com.resurrection.blowtorch2.lib.settings.ColorSwatchPreference
 			android:key="HYPERLINK_COLOR"
 			android:title="Hyperlink Color"
 			android:widgetLayout="@layout/colorswatch_widget"
 			android:summary="Highlight color that is applied to hyperlinks"
 			android:dependency="HYPERLINK_ENABLED"/>
 		</PreferenceScreen>
-		<com.innovateanyway.btp.settings.TriStatePreference
+		<com.resurrection.blowtorch2.lib.settings.TriStatePreference
 			android:key="ORIENTATION"
 			android:defaultValue="0"
 			android:title="Orientation"
@@ -59,7 +59,7 @@
 			android:summary="Broken text will be wrapped at the nearest whitespace."
 			android:defaultValue="true"/>
 		
-		<com.innovateanyway.btp.settings.CheckedEditPreference
+		<com.resurrection.blowtorch2.lib.settings.CheckedEditPreference
 			android:key="BREAK_AMOUNT"
 			android:defaultValue="0"
 			android:title="Break Limit"
@@ -101,12 +101,17 @@
 		<EditTextPreference
 			android:key="MAX_LINES"
 			android:title="Text Buffer Size"
-			android:defaultValue="300"
-			android:summary="The number of lines kept by the window for scrollback."
+			android:defaultValue="2000"
+			android:summary="Lines kept for on-screen scrollback (100–8000). Use session log for longer history."
 			android:layout_width="wrap_content"
 			android:layout_height="wrap_content"
 			android:gravity = "right"
 			android:inputType="number"/>
+		<CheckBoxPreference
+			android:key="SESSION_LOG"
+			android:title="Log Session to File?"
+			android:summary="Append incoming text to a .txt file under /BlowTorch/session_logs/ (or app storage if All files access is off)."
+			android:defaultValue="false"/>
 		
 		
 		<ListPreference
@@ -247,7 +252,7 @@
 		</PreferenceScreen>
 	</PreferenceCategory>
 	<PreferenceCategory android:title="Import/Export Settings">
-		<com.innovateanyway.btp.settings.HyperDialogPreference
+		<com.resurrection.blowtorch2.lib.settings.HyperDialogPreference
 			android:key="RESET_DEFAULTS"
 			android:title="Reset Settings to Defaults"
 			android:summary="Somethin strange. In your neighborhood."
@@ -259,13 +264,13 @@
 			android:key="IMPORT_PATH"
 			android:defaultValue=""
 			android:title="Import Settings from File"
-			android:summary="Import settings from .xml files in /sdcard/BTPhoenix/"/>
+			android:summary="Import settings from .xml files in /sdcard/BlowTorch/"/>
 		<EditTextPreference
 			android:key="EXPORT_PATH"
 			android:defaultValue=""
 			android:singleLine = "true"
 			android:title="Export Settings to File"
-			android:summary="Export settings to an .xml file in /sdcard/BTPhoenix/"
+			android:summary="Export settings to an .xml file in /sdcard/BlowTorch/"
 			android:hint = "Please enter a file name."/>
 	</PreferenceCategory>
 	

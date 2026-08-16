@@ -24,14 +24,25 @@ local require = _G["require"]
 local View = _G["View"]
 local Note = _G["Note"]
 local pairs = _G["pairs"]
+local math = _G["math"]
+local tonumber = _G["tonumber"]
+local tostring = _G["tostring"]
+local table = _G["table"]
+local string = _G["string"]
+local PluginXCallS = _G["PluginXCallS"]
 local buttonEditorDone = _G["buttonEditorDone"]
+-- Base functions are NOT in scope inside a bare module(...). Without this the
+-- guard at showEditorDialog raises "attempt to call a nil value (global
+-- 'error')" instead of the message it was written to produce.
+local error = _G["error"]
 module(...)
 
 local textSizeBig = (18) -- sp value
 local textSize = (14)  
 local textSizeSmall = (10) 
 local bgGrey = Color:argb(255,0x99,0x99,0x99) -- background color
-local tabMinHeight = (35 * density) -- dp value TODO
+local tabMinHeight = math.floor(32 * density + 0.5)
+local tabTextSize = 13
 
 local WRAP_CONTENT = LinearLayoutParams.WRAP_CONTENT
 local FILL_PARENT = LinearLayoutParams.FILL_PARENT
@@ -49,15 +60,132 @@ local clickLabelEdit --click state label editor
 local clickCmdEdit --click state command editor
 local flipLabelEdit --flip state label editor
 local flipCmdEdit --flip state command editor
+local flipSwipeNote
+local holdCmdEdit
+local swipeUpCmdEdit
+local swipeDownCmdEdit
+local swipeLeftCmdEdit
+local swipeRightCmdEdit
+local swipeUpLeftCmdEdit
+local swipeUpRightCmdEdit
+local swipeDownLeftCmdEdit
+local swipeDownRightCmdEdit
+-- Globals on purpose: showEditorDialog is already at Lua 5.1's 60-upvalue
+-- ceiling, and two more file locals push it over. gestureLabelCarried holds the
+-- value the dialog opened with, for when the checkbox is disabled (editing
+-- several buttons at once) and would otherwise read back as unchecked.
+gestureLabelCb = nil
+gestureLabelCarried = true
+-- Values as they were when the dialog opened. Used when the matching field is
+-- disabled (editing several buttons at once), so saving does not blank out
+-- diagonal commands the fields were never allowed to show.
+local carriedDiagonalSwipes = {}
+local accordionDirSpinner
+local accordionLayoutSpinner
+local accordionTriggerSpinner
+local accordionHoldMsEdit
+local accordionAutoCloseCheck
+local accordionChildLabelEdits = {}
+local accordionChildCmdEdits = {}
 
 --the rest are harvested from the advanced page editor
 local advancedEditor -- the shared advanced page editor loaded from module
+
+
+local swipeCmdEditsForFlip = {}
+local flipGateNumEditing = 1
+
+local function trimSwipeCmdText(edit)
+	if edit == nil or not edit:isEnabled() then
+		return ""
+	end
+	local t = edit:getText():toString()
+	if t == nil then
+		return ""
+	end
+	return (string.gsub(t, "^%s*(.-)%s*$", "%1"))
+end
+
+local function anySwipeCommandSet()
+	for i = 1, #swipeCmdEditsForFlip do
+		if trimSwipeCmdText(swipeCmdEditsForFlip[i]) ~= "" then
+			return true
+		end
+	end
+	return false
+end
+
+local function updateFlipForSwipes()
+	if flipGateNumEditing > 1 then
+		return
+	end
+	local blocked = anySwipeCommandSet()
+	if flipLabelEdit ~= nil then
+		flipLabelEdit:setEnabled(not blocked)
+	end
+	if flipCmdEdit ~= nil then
+		flipCmdEdit:setEnabled(not blocked)
+	end
+	if flipSwipeNote ~= nil then
+		if blocked then
+			flipSwipeNote:setVisibility(View.VISIBLE)
+		else
+			flipSwipeNote:setVisibility(View.GONE)
+		end
+	end
+end
+
+local swipeFlipWatcher = luajava.createProxy("android.text.TextWatcher", {
+	afterTextChanged = function(s)
+		updateFlipForSwipes()
+	end,
+	beforeTextChanged = function(s, start, count, after) end,
+	onTextChanged = function(s, start, before, count) end,
+})
+
+local function trackSwipeEditForFlip(edit)
+	if edit == nil then
+		return edit
+	end
+	swipeCmdEditsForFlip[#swipeCmdEditsForFlip + 1] = edit
+	edit:addTextChangedListener(swipeFlipWatcher)
+	return edit
+end
+
+local editorFillparams = nil
+local editorClickLabelEditParams = nil
+
+local function addHelpText(parent, text)
+	local help = luajava.new(TextView, context)
+	help:setTextSize(textSizeSmall)
+	help:setText(text)
+	local pad = math.floor(8 * density)
+	help:setPadding(pad, pad, pad, pad)
+	help:setLayoutParams(editorFillparams)
+	parent:addView(help)
+end
+
+local function makeTabLabel(text)
+	local label = luajava.new(TextView, context)
+	local params = luajava.new(LinearLayoutParams, 0, tabMinHeight, 1.0)
+	label:setLayoutParams(params)
+	label:setText(text)
+	label:setTextSize(tabTextSize)
+	label:setBackgroundResource(R_drawable.tab_background)
+	label:setGravity(GRAVITY_CENTER)
+	label:setSingleLine(true)
+	label:setTextColor(Color:argb(255, 0xFF, 0xFF, 0xFF))
+	label:setPadding(math.floor(2 * density), 0, math.floor(2 * density), 0)
+	return label
+end
 
 function init(pContext)
 	context = pContext
 end
 
 function showEditorDialog(editorValues,numediting)
+	flipGateNumEditing = numediting
+	swipeCmdEditsForFlip = {}
 	--make the parent view.
 	--local button = nil
 	
@@ -89,6 +217,7 @@ function showEditorDialog(editorValues,numediting)
 	--make the new tabhost.	
 	local params = luajava.new(LinearLayoutParams,WRAP_CONTENT,WRAP_CONTENT)
 	local fillparams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT,1)
+	editorFillparams = fillparams
 	local contentparams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT)
 
 	local hostparams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT,2)
@@ -96,7 +225,6 @@ function showEditorDialog(editorValues,numediting)
 
 	host:setId(3)
 	host:setLayoutParams(hostparams)
-	
 	
 	
 	--make the done and cancel buttons.
@@ -117,8 +245,8 @@ function showEditorDialog(editorValues,numediting)
 	cancel:setLayoutParams(fillparams)
 	cancel:setText("Cancel")
 	cancel:setOnClickListener(cancelClickListener)
-	finishHolder:addView(done)
 	finishHolder:addView(cancel)
+	finishHolder:addView(done)
 	top:addView(host)
 	top:addView(finishHolder)
 	
@@ -129,8 +257,10 @@ function showEditorDialog(editorValues,numediting)
 	
 	local widget = luajava.new(TabWidget,context)
 	widget:setId(android_R_id.tabs)
-	widget:setLayoutParams(contentparams)
-	widget:setWeightSum(3)
+
+	local tabWidgetParams = luajava.new(LinearLayoutParams, FILL_PARENT, tabMinHeight)
+	widget:setLayoutParams(tabWidgetParams)
+	widget:setWeightSum(4)
 	
 	local content = luajava.new(FrameLayout,context)
 	content:setId(android_R_id.tabcontent)
@@ -142,185 +272,54 @@ function showEditorDialog(editorValues,numediting)
 	host:setup()
 	
 	
-	local tab1 = host:newTabSpec("tab_one_btn_tab")
-	local label1 = luajava.new(TextView,context)
-	label1:setLayoutParams(fillparams)
-	label1:setText("Click")
-	label1:setTextSize(textSizeBig)
-	label1:setBackgroundResource(R_drawable.tab_background)
-	label1:setGravity(GRAVITY_CENTER)
-	label1:setMinHeight(tabMinHeight)
-	
-	--first page.
-	
-	--tmpview1 = luajava.new(TextView,context)
-	--tmpview1:setText("first page")
-	--tmpview1:setId(1)
-	--tmpview1:setLayoutParams(fillparams);
-	local clickPageScroller = luajava.new(ScrollView,context)
-	clickPageScroller:setLayoutParams(fillparams)
-	clickPageScroller:setId(1)
-	
-	local clickPage = luajava.new(LinearLayout,context)
-	clickPage:setLayoutParams(fillparams)
-	clickPage:setId(11)
-	clickPage:setOrientation(LinearLayout.VERTICAL)
-	
-	local clickLabelRow = luajava.new(LinearLayout,context)
-	clickLabelRow:setLayoutParams(fillparams)
-	
-	local clickLabel = luajava.new(TextView,context)
-	clickLabel:setTextSize(textSize)
-	clickLabel:setText("Label:")
-	clickLabel:setGravity(Gravity.RIGHT)
-	local clickLabelParams = luajava.new(LinearLayoutParams,80*density,WRAP_CONTENT)
-	clickLabel:setLayoutParams(clickLabelParams)
-	
-	clickLabelEdit = luajava.new(EditText,context)
-	clickLabelEdit:setTextSize(textSize)
-	local clickLabelEditParams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT)
-	clickLabelEdit:setLines(1)
-	clickLabelEdit:setLayoutParams(clickLabelEditParams)
-	if(numediting > 1) then
-		clickLabelEdit:setEnabled(false)
-	else
-		if(editorValues.label ~= nil) then
-			clickLabelEdit:setText(editorValues.label)
-		end
-	end
-	
-	
-	clickLabelRow:addView(clickLabel)
-	clickLabelRow:addView(clickLabelEdit)
-	
-	
-	local clickCmdRow = luajava.new(LinearLayout,context)
-	clickCmdRow:setLayoutParams(fillparams)
-	
-	local clickCmdLabel = luajava.new(TextView,context)
-	clickCmdLabel:setTextSize(textSize)
-	clickCmdLabel:setText("CMD:")
-	clickCmdLabel:setGravity(Gravity.RIGHT)
-	local clickCmdLabelParams = luajava.new(LinearLayoutParams,80*density,WRAP_CONTENT)
-	clickCmdLabel:setLayoutParams(clickLabelParams)
-	
-	clickCmdEdit = luajava.new(EditText,context)
-	clickCmdEdit:setTextSize(textSize)
-	local clickCmdEditParams = luajava.new(LinearLayoutParams,WRAP_CONTENT,WRAP_CONTENT)
-	clickCmdEdit:setInputType(TYPE_TEXT_FLAG_MULTI_LINE)
-	clickCmdEdit:setHorizontallyScrolling(false)
-	clickCmdEdit:setMaxLines(1000)
-	clickCmdEdit:setLayoutParams(clickLabelEditParams)
-	if(numediting > 1) then
-		clickCmdEdit:setEnabled(false)
-	else
-		if(editorValues.command ~= nil) then
-			clickCmdEdit:setText(editorValues.command)
-		end
-	end
-	
-	clickCmdRow:addView(clickCmdLabel)
-	clickCmdRow:addView(clickCmdEdit)
-	clickPage:addView(clickLabelRow)
-	clickPage:addView(clickCmdRow)
-	
-	clickPageScroller:addView(clickPage)
-	content:addView(clickPageScroller)
-	tab1:setIndicator(label1)
-	tab1:setContent(1)
-	
-	local tab2 = host:newTabSpec("tab_two_btn_tab")
-	local label2 = luajava.new(TextView,context)
-	label2:setLayoutParams(fillparams)
-	label2:setText("Flip")
-	label2:setTextSize(textSizeBig)
-	label2:setBackgroundResource(R_drawable.tab_background)
-	label2:setGravity(GRAVITY_CENTER)
-	label2:setMinHeight(tabMinHeight)
-	
-	--second, flip page.
-	local flipPageScroller = luajava.new(ScrollView,context)
-	flipPageScroller:setLayoutParams(fillparams)
-	flipPageScroller:setId(2)
-	
-	local flipPage = luajava.new(LinearLayout,context)
-	flipPage:setLayoutParams(fillparams)
-	flipPage:setId(22)
-	flipPage:setOrientation(LinearLayout.VERTICAL)
-	
-	local flipLabelRow = luajava.new(LinearLayout,context)
-	flipLabelRow:setLayoutParams(fillparams)
-	
-	local flipLabel = luajava.new(TextView,context)
-	flipLabel:setTextSize(textSize)
-	flipLabel:setText("Label:")
-	flipLabel:setGravity(Gravity.RIGHT)
-	local flipLabelParams = luajava.new(LinearLayoutParams,80*density,WRAP_CONTENT)
-	flipLabel:setLayoutParams(flipLabelParams)
-	
-	flipLabelEdit = luajava.new(EditText,context)
-	flipLabelEdit:setTextSize(textSize)
-	local flipLabelEditParams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT)
-	flipLabelEdit:setLines(1)
-	flipLabelEdit:setLayoutParams(clickLabelEditParams)
-	if(numediting > 1) then
-		flipLabelEdit:setEnabled(false)
-	else
-		if(editorValues.flipLabel ~= nil) then
-			flipLabelEdit:setText(editorValues.flipLabel)
-		end
-	end
-	
-	flipLabelRow:addView(flipLabel)
-	flipLabelRow:addView(flipLabelEdit)
-	
-	
-	local flipCmdRow = luajava.new(LinearLayout,context)
-	flipCmdRow:setLayoutParams(fillparams)
-	
-	local flipCmdLabel = luajava.new(TextView,context)
-	flipCmdLabel:setTextSize(textSize)
-	flipCmdLabel:setText("CMD:")
-	flipCmdLabel:setGravity(Gravity.RIGHT)
-	local flipCmdLabelParams = luajava.new(LinearLayoutParams,80*density,WRAP_CONTENT)
-	flipCmdLabel:setLayoutParams(clickLabelParams)
-	
-	flipCmdEdit = luajava.new(EditText,context)
-	flipCmdEdit:setTextSize(textSize)
-	local flipCmdEditParams = luajava.new(LinearLayoutParams,FILL_PARENT,WRAP_CONTENT)
-	flipCmdEdit:setInputType(TYPE_TEXT_FLAG_MULTI_LINE)
-	flipCmdEdit:setHorizontallyScrolling(false)
-	flipCmdEdit:setMaxLines(1000)
-	flipCmdEdit:setLayoutParams(flipLabelEditParams)
-	if(numediting > 1) then
-		flipCmdEdit:setEnabled(false)
-	else
-		if(editorValues.flipCommand ~= nil) then
-			flipCmdEdit:setText(editorValues.flipCommand)
-		end
-	end
-	
-	flipCmdRow:addView(flipCmdLabel)
-	flipCmdRow:addView(flipCmdEdit)
-	flipPage:addView(flipLabelRow)
-	flipPage:addView(flipCmdRow)
-	--tmpview2 = luajava.new(TextView,context)
-	--tmpview2:setText("second page")
-	----tmpview2:setId(2)
-	--tmpview2:setLayoutParams(fillparams);
-	flipPageScroller:addView(flipPage)
-	content:addView(flipPageScroller)
-	tab2:setIndicator(label2)
-	tab2:setContent(2)
-	
-	local tab3 = host:newTabSpec("tab_three_btn_tab")
-	local label3 = luajava.new(TextView,context)
-	label3:setLayoutParams(fillparams)
-	label3:setText("Advanced")
-	label3:setTextSize(textSizeBig)
-	label3:setBackgroundResource(R_drawable.tab_background)
-	label3:setGravity(GRAVITY_CENTER)
-	label3:setMinHeight(tabMinHeight)
+	local buildtabs = require("buttoneditor_buildtabs")
+	local tabState = {
+		editorValues = editorValues,
+		numediting = numediting,
+		fillparams = fillparams,
+		clickLabelEditParams = nil,
+		context = context,
+		textSize = textSize,
+		textSizeSmall = textSizeSmall,
+		addHelpText = addHelpText,
+		makeTabLabel = makeTabLabel,
+		trackSwipeEditForFlip = trackSwipeEditForFlip,
+		updateFlipForSwipes = updateFlipForSwipes,
+		widgets = {},
+	}
+	buildtabs.buildClickTab(host, content, tabState)
+	editorClickLabelEditParams = tabState.clickLabelEditParams
+	local w = tabState.widgets
+	clickLabelEdit = w.clickLabelEdit
+	clickCmdEdit = w.clickCmdEdit
+	flipLabelEdit = w.flipLabelEdit
+	flipCmdEdit = w.flipCmdEdit
+	flipSwipeNote = w.flipSwipeNote
+	local clickLabelEditParams = tabState.clickLabelEditParams
+	buildtabs.buildTabs(host, content, tabState)
+	w = tabState.widgets
+	holdCmdEdit = w.holdCmdEdit
+	swipeUpCmdEdit = w.swipeUpCmdEdit
+	swipeDownCmdEdit = w.swipeDownCmdEdit
+	swipeLeftCmdEdit = w.swipeLeftCmdEdit
+	swipeRightCmdEdit = w.swipeRightCmdEdit
+	swipeUpLeftCmdEdit = w.swipeUpLeftCmdEdit
+	swipeUpRightCmdEdit = w.swipeUpRightCmdEdit
+	swipeDownLeftCmdEdit = w.swipeDownLeftCmdEdit
+	swipeDownRightCmdEdit = w.swipeDownRightCmdEdit
+	gestureLabelCb = w.gestureLabelCb
+	accordionDirSpinner = w.accordionDirSpinner
+	accordionLayoutSpinner = w.accordionLayoutSpinner
+	accordionTriggerSpinner = w.accordionTriggerSpinner
+	accordionHoldMsEdit = w.accordionHoldMsEdit
+	accordionAutoCloseCheck = w.accordionAutoCloseCheck
+	accordionChildLabelEdits = w.accordionChildLabelEdits
+	accordionChildCmdEdits = w.accordionChildCmdEdits
+	if tabState.gestureLabelCarried ~= nil then gestureLabelCarried = tabState.gestureLabelCarried end
+	if tabState.carriedDiagonalSwipes ~= nil then carriedDiagonalSwipes = tabState.carriedDiagonalSwipes end
+
+	local tabOthers = host:newTabSpec("tab_others_btn_tab")
+	local labelOthers = makeTabLabel("Others")
 	
 	--tmpview3 = luajava.new(TextView,context)
 	--tmpview3:setText("third page")
@@ -368,16 +367,21 @@ function showEditorDialog(editorValues,numediting)
 	end
 	
 	content:addView(scrollerpage)
-	tab3:setIndicator(label3)
-	tab3:setContent(3)
-	
-	host:addTab(tab1)
-	host:addTab(tab2)
-	host:addTab(tab3)
+	tabOthers:setIndicator(labelOthers)
+	tabOthers:setContent(5)
+
+	local tabs = tabState.tabs
+	if tabs == nil or tabs.click == nil or tabs.swipe == nil or tabs.accordion == nil then
+		error("button editor: tab specs were not built in buttoneditor_buildtabs")
+	end
+	host:addTab(tabs.click)
+	host:addTab(tabs.swipe)
+	host:addTab(tabs.accordion)
+	host:addTab(tabOthers)
 	
 	
 	if(numediting > 1) then
-		host:setCurrentTab(2)
+		host:setCurrentTab(3)
 	else
 		host:setCurrentTab(0)
 	end
@@ -389,7 +393,7 @@ function showEditorDialog(editorValues,numediting)
 		--Note("already constructed editor"..dialogView:toString())
 	--end
 	
-	editorDialog = luajava.newInstance("com.innovateanyway.btp.window.LuaDialog",context,top,false,nil)
+	editorDialog = luajava.newInstance("com.resurrection.blowtorch2.lib.window.LuaDialog",context,top,false,nil)
 	editorDialog:show()
 	context = nil
 end
@@ -403,7 +407,10 @@ doneClickListener = luajava.createProxy("android.view.View$OnClickListener",{
   onClick = function(v) 
     local str = Validator:validate()
     if(str ~= nil) then
-    Validator:showMessage(view:getContext(),str)
+    -- `v` is the clicked view. `view` was a buttonwindow.lua global that
+    -- module(...) cut off, so it was nil here and the validation message
+    -- raised instead of showing.
+    Validator:showMessage(v:getContext(),str)
       return
     end
     
@@ -418,12 +425,63 @@ doneClickListener = luajava.createProxy("android.view.View$OnClickListener",{
     d.flipLabel = flipLabelEdit:getText():toString()
     --fliplabel = fliplabeltmp:toString()
     d.flipCmd = flipCmdEdit:getText():toString()
-    --flipcmd = flipcmdtmp:toString()
-    
+    d.holdCommand = holdCmdEdit:getText():toString()
+    d.swipeUpCommand = swipeUpCmdEdit:getText():toString()
+    d.swipeDownCommand = swipeDownCmdEdit:getText():toString()
+    d.swipeLeftCommand = swipeLeftCmdEdit:getText():toString()
+    d.swipeRightCommand = swipeRightCmdEdit:getText():toString()
+
+    -- Gesture fields are disabled when several buttons are edited at once, and a
+    -- disabled field reads back empty. Fall back to what the button had on open
+    -- so a multi-button edit does not blank out diagonals it never displayed.
+    local function diagonalValue(edit, field)
+      if edit == nil or not edit:isEnabled() then
+        return carriedDiagonalSwipes[field] or ""
+      end
+      return edit:getText():toString()
+    end
+    d.swipeUpLeftCommand = diagonalValue(swipeUpLeftCmdEdit, "swipeUpLeftCommand")
+    d.swipeUpRightCommand = diagonalValue(swipeUpRightCmdEdit, "swipeUpRightCommand")
+    d.swipeDownLeftCommand = diagonalValue(swipeDownLeftCmdEdit, "swipeDownLeftCommand")
+    d.swipeDownRightCommand = diagonalValue(swipeDownRightCmdEdit, "swipeDownRightCommand")
+    if gestureLabelCb ~= nil and gestureLabelCb:isEnabled() then
+      d.showGestureLabel = gestureLabelCb:isChecked()
+    else
+      d.showGestureLabel = gestureLabelCarried
+    end
+
     local tmp = advancedEditor.getEditorValues()
     
     for i,v in pairs(tmp) do
       d[i] = v;
+    end
+    
+    if accordionDirSpinner ~= nil then
+      local dirIndex = tonumber(accordionDirSpinner:getSelectedItemPosition()) or 0
+      local dirMap = {"", "down", "up", "right", "left"}
+      d.accordionDirection = dirMap[dirIndex + 1] or ""
+      if accordionLayoutSpinner ~= nil then
+        local layoutIndex = tonumber(accordionLayoutSpinner:getSelectedItemPosition()) or 0
+        local layoutMap = {"along", "vertical", "horizontal"}
+        d.accordionChildLayout = layoutMap[layoutIndex + 1] or "along"
+      end
+      local triggerIndex = tonumber(accordionTriggerSpinner:getSelectedItemPosition()) or 0
+      local triggerMap = {"tap", "hold", "swipe"}
+      d.accordionTrigger = triggerMap[triggerIndex + 1] or "tap"
+      d.accordionHoldMs = tonumber(accordionHoldMsEdit:getText():toString()) or 450
+      d.accordionAutoClose = accordionAutoCloseCheck:isChecked()
+      d.accordionChildren = {}
+      for i = 1, 5 do
+        local labelEdit = accordionChildLabelEdits[i]
+        local cmdEdit = accordionChildCmdEdits[i]
+        if labelEdit ~= nil and cmdEdit ~= nil then
+          local label = labelEdit:getText():toString()
+          local cmd = cmdEdit:getText():toString()
+          if label ~= "" or cmd ~= "" then
+            table.insert(d.accordionChildren, {label = label, command = cmd})
+          end
+        end
+      end
     end
     
     buttonEditorDone(d)
