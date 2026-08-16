@@ -1216,16 +1216,13 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 			mWindowCallbacks.finishBroadcast();
 		}
 		Log.e("LOG","REGISTERING " + name);
-		mWindowCallbacks.register(callback);
-		
+		mWindowCallbacks.register(callback, name);
+
 		int n = mWindowCallbacks.beginBroadcast();
 		for (int i = 0; i < n; i++) {
 			IWindowCallback w = mWindowCallbacks.getBroadcastItem(i);
-			try {
-				mWindowCallbackMap.put(w.getName(), w);
-			} catch (RemoteException e) {
-				e.printStackTrace();
-			}
+			String cookieName = (String) mWindowCallbacks.getBroadcastCookie(i);
+			mWindowCallbackMap.put(cookieName, w);
 		}
 		mCallbacksStarted = true;
 		}
@@ -1243,25 +1240,16 @@ public class Connection implements SettingsChangedListener, ConnectionPluginCall
 			mWindowCallbacks.finishBroadcast();
 			//mCallbacksStarted = false;
 		}
-		try {
-			Log.e("LOG","UNREGISTERING " + callback.getName());
-		} catch (RemoteException e1) {
-			// TODO Auto-generated catch block
-			e1.printStackTrace();
-		}
 		mWindowCallbacks.unregister(callback);
 
 		mWindowCallbackMap.clear();
 		int n = mWindowCallbacks.beginBroadcast();
 		for (int i = 0; i < n; i++) {
 			IWindowCallback w = mWindowCallbacks.getBroadcastItem(i);
-			try {
-				mWindowCallbackMap.put(w.getName(), w);
-			} catch (RemoteException e) {
-				e.printStackTrace();
-			}
+			String cookieName = (String) mWindowCallbacks.getBroadcastCookie(i);
+			mWindowCallbackMap.put(cookieName, w);
 		}
-		
+
 		mCallbacksStarted = true;
 		}
 	}

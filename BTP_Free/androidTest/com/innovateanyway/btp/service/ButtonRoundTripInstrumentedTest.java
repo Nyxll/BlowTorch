@@ -58,7 +58,7 @@ public class ButtonRoundTripInstrumentedTest {
 		IBinder rawBinder = serviceRule.bindService(intent);
 		final IConnectionBinder service = IConnectionBinder.Stub.asInterface(rawBinder);
 
-		FakeConnectionBinderCallback callback = new FakeConnectionBinderCallback("example.com", 4000, DISPLAY);
+		FakeConnectionBinderCallback callback = new FakeConnectionBinderCallback();
 		service.registerCallback(callback, "example.com", 4000, DISPLAY);
 
 		waitUntil(new Condition() {

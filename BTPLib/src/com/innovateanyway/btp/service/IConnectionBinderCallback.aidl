@@ -3,13 +3,13 @@
  */
 package com.innovateanyway.btp.service;
 
-interface IConnectionBinderCallback {
-	boolean isWindowShowing();
-	void dataIncoming(inout byte[] seq);
+/** Service -> MainWindow. Must stay oneway for the same reason as IWindowCallback. */
+oneway interface IConnectionBinderCallback {
+	void dataIncoming(in byte[] seq);
 	void processedDataIncoming(CharSequence seq);
 	void htmlDataIncoming(String html);
-	void rawDataIncoming(inout byte[] raw);
-	void rawBufferIncoming(inout byte[] incoming);
+	void rawDataIncoming(in byte[] raw);
+	void rawBufferIncoming(in byte[] incoming);
 	void loadSettings();
 	void displayXMLError(String error);
 	void displaySaveError(String error);
@@ -31,9 +31,6 @@ interface IConnectionBinderCallback {
 	void updateVitals2(int hp,int mp,int maxhp, int maxmana,int enemy);
 	void luaOmg(int stateIndex);
 	void updateTriggerDebugString(String str);
-	int getPort();
-	String getHost();
-	String getDisplay();
 	void switchTo(String connection);
 	void reloadBuffer();
 	void loadWindowSettings();

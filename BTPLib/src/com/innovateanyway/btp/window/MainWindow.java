@@ -223,7 +223,6 @@ public class MainWindow extends AppCompatActivity implements MainWindowCallback,
 	
 	private boolean isFullScreen = false;
 	
-	private boolean windowShowing = false;
 	private RelativeLayout mRootView = null;
 	String host;
 	int port;
@@ -2764,10 +2763,6 @@ public class MainWindow extends AppCompatActivity implements MainWindowCallback,
 			myhandler.sendMessage(msg);
 		}
 		
-		public boolean isWindowShowing() {
-			return windowShowing;
-		}
-
 		public void processedDataIncoming(CharSequence seq) throws RemoteException {
 			Message msg = myhandler.obtainMessage(MESSAGE_PROCESSED); 
 			Bundle b = new Bundle();
@@ -2950,27 +2945,6 @@ public class MainWindow extends AppCompatActivity implements MainWindowCallback,
 
 		public void updateTriggerDebugString(String str) throws RemoteException {
 			myhandler.sendMessage(myhandler.obtainMessage(MESSAGE_TRIGGERSTR,str));
-		}
-
-		public int getPort() throws RemoteException {
-			Intent i= MainWindow.this.getIntent();
-			
-			return (new Integer(i.getStringExtra("HOST")).intValue());
-		}
-
-		public String getHost() throws RemoteException {
-			// TODO Auto-generated method stub
-			Intent i= MainWindow.this.getIntent();
-			
-			return i.getStringExtra("HOST");
-			
-		}
-
-		public String getDisplay() throws RemoteException {
-			// TODO Auto-generated method stub
-			Intent i= MainWindow.this.getIntent();
-			
-			return i.getStringExtra("DISPLAY");
 		}
 
 		public void switchTo(String connection) throws RemoteException {

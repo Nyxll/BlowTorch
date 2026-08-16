@@ -4,17 +4,6 @@ package com.innovateanyway.btp.service;
  * connection-creation path from an instrumented test, without a real foreground UI. */
 class FakeConnectionBinderCallback extends IConnectionBinderCallback.Stub {
 
-	private final String mHost;
-	private final int mPort;
-	private final String mDisplay;
-
-	FakeConnectionBinderCallback(String host, int port, String display) {
-		mHost = host;
-		mPort = port;
-		mDisplay = display;
-	}
-
-	@Override public boolean isWindowShowing() { return false; }
 	@Override public void dataIncoming(byte[] seq) { }
 	@Override public void processedDataIncoming(CharSequence seq) { }
 	@Override public void htmlDataIncoming(String html) { }
@@ -41,9 +30,6 @@ class FakeConnectionBinderCallback extends IConnectionBinderCallback.Stub {
 	@Override public void updateVitals2(int hp, int mp, int maxhp, int maxmana, int enemy) { }
 	@Override public void luaOmg(int stateIndex) { }
 	@Override public void updateTriggerDebugString(String str) { }
-	@Override public int getPort() { return mPort; }
-	@Override public String getHost() { return mHost; }
-	@Override public String getDisplay() { return mDisplay; }
 	@Override public void switchTo(String connection) { }
 	@Override public void reloadBuffer() { }
 	@Override public void loadWindowSettings() { }
