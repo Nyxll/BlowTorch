@@ -29,7 +29,7 @@ echo "**********************************************"
 echo "********* Cleaning prior builds. *************"
 echo "**********************************************"
 cd BTPLib
-rm -f ./jni/luajava/luaconf.h ./jni/luajava/lualib.h ./jni/luajava/luajit.h \
+rm -f ./jni/luajava/luaconf.h ./jni/luajava/lualib.h \
       ./jni/luajava/lua.h ./jni/luajava/lauxlib.h
 rm -f ./jni/luajava/libluajit-*.a ./jni/luajava/libluajit-*.so
 cd ..
@@ -82,7 +82,6 @@ echo "Copying $LUAJIT source headers to LuaJava jni project in BTPLib"
 cp $LUAJIT/src/lauxlib.h  BTPLib/jni/luajava/lauxlib.h
 cp $LUAJIT/src/lua.h      BTPLib/jni/luajava/lua.h
 cp $LUAJIT/src/luaconf.h  BTPLib/jni/luajava/luaconf.h
-cp $LUAJIT/src/luajit.h   BTPLib/jni/luajava/luajit.h
 cp $LUAJIT/src/lualib.h   BTPLib/jni/luajava/lualib.h
 
 echo "************************************************"
