@@ -22,6 +22,7 @@ public final class ColorActionParser {
 		out.startTag("", BasePluginParser.TAG_COLORACTION);
 		out.attribute("", "text", Integer.toString(r.getColor()));
 		out.attribute("", "background", Integer.toString(r.getBackgroundColor()));
+		out.attribute("", BasePluginParser.ATTR_FIRETYPE, r.getFireType().getString());
 		//out.text(Integer.toString(r.getColor()));
 		
 		out.endTag("", BasePluginParser.TAG_COLORACTION);

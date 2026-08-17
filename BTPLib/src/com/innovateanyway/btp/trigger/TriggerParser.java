@@ -64,9 +64,9 @@ public final class TriggerParser {
 			}
 			if(!trigger.getGroup().equals(TriggerData.DEFAULT_GROUP)) out.attribute("", BasePluginParser.ATTR_GROUP, trigger.getGroup());
 			
-			//if(trigger.isKeepEvaluating()) {
-				//out.attribute("", BasePluginParser.ATTR_KEEPEVALUATING, trigger.isKeepEvaluating() ? "true" : "false");
-			//}
+			if(!trigger.isKeepEvaluating()) {
+				out.attribute("", BasePluginParser.ATTR_KEEPEVALUATING, "false");
+			}
 			
 			ConditionParser.saveConditionsToXML(out, trigger);
 			for(TriggerResponder r : trigger.getResponders()){

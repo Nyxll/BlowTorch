@@ -47,6 +47,7 @@ public class NotificationResponder extends TriggerResponder implements Parcelabl
 	
 	public NotificationResponder() {
 		super(RESPONDER_TYPE.NOTIFICATION);
+		this.setFireType(FIRE_WHEN.WINDOW_BOTH);
 		message = "Custom Message!";
 		title = "Title Message";
 		useDefaultSound = true;

@@ -512,7 +512,8 @@ public class WindowToken implements Parcelable {
 		this.setSettings(null);
 		this.initSettings();
 		w.mId = this.mId;
-		
+		w.mBufferText = this.mBufferText;
+
 		for (LayoutGroup g : this.mLayouts.values()) {
 			//LayoutGroup g = layouts.get(i);
 			LayoutGroup newg = new LayoutGroup();
@@ -529,7 +530,7 @@ public class WindowToken implements Parcelable {
 			
 			RelativeLayout.LayoutParams lparams = g.getLandscapeParams();
 			RelativeLayout.LayoutParams newlandscapeparams = new RelativeLayout.LayoutParams(lparams.width, lparams.height);
-			newportraitparams.setMargins(lparams.leftMargin, lparams.topMargin, lparams.rightMargin, lparams.bottomMargin);
+			newlandscapeparams.setMargins(lparams.leftMargin, lparams.topMargin, lparams.rightMargin, lparams.bottomMargin);
 			rules = null;
 			rules = lparams.getRules();
 			for (int j = 0; j < rules.length; j++) {

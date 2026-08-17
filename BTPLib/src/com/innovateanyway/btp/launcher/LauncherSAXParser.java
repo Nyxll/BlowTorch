@@ -17,7 +17,6 @@ import com.innovateanyway.btp.settings.BaseParser;
 public class LauncherSAXParser extends BaseParser {
 
 	final MudConnection current_item = new MudConnection();
-	final ArrayList<ServerAccount> current_accounts = new ArrayList<ServerAccount>();
 
 	public LauncherSAXParser(String location, Context context) {
 		super(location, context);
@@ -29,11 +28,28 @@ public class LauncherSAXParser extends BaseParser {
 		final LauncherSettings tmp = new LauncherSettings();
 
 		RootElement root = new RootElement("root");
+		registerListeners(root, tmp, current_item);
+
+		try {
+			Xml.parse(this.getInputStream(), Xml.Encoding.UTF_8, root.getContentHandler());
+		} catch (Exception e) {
+			//throw new RuntimeException(e);
+			e.printStackTrace();
+			//get all the files in private storage and list them.
+			return null;
+		}
+
+		return tmp;
+	}
+
+	public static void registerListeners(final RootElement root, final LauncherSettings tmp,
+			final MudConnection current_item) {
 		Element launcher = root.getChild(BaseParser.TAG_LAUNCHER);
 		Element item = launcher.getChild(BaseParser.TAG_ITEM);
 		Element account = item.getChild(BaseParser.TAG_ACCOUNT);
 
 		final HashMap<String,MudConnection> items_read = new HashMap<String,MudConnection>();
+		final ArrayList<ServerAccount> current_accounts = new ArrayList<ServerAccount>();
 
 		launcher.setStartElementListener(new StartElementListener() {
 
@@ -93,17 +109,6 @@ public class LauncherSAXParser extends BaseParser {
 			}
 
 		});
-
-		try {
-			Xml.parse(this.getInputStream(), Xml.Encoding.UTF_8, root.getContentHandler());
-		} catch (Exception e) {
-			//throw new RuntimeException(e);
-			e.printStackTrace();
-			//get all the files in private storage and list them.
-			return null;
-		}
-
-		return tmp;
 	}
 
 }
