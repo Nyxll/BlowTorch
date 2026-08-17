@@ -308,7 +308,7 @@ function showList(unsortedList,lastLoadedSet)
 		searchField:setVisibility(View.GONE)
 	end
 
-	dialog = luajava.newInstance("com.resurrection.blowtorch2.lib.window.LuaDialog",context,layout,false,nil)
+	dialog = luajava.newInstance("com.innovateanyway.btp.window.LuaDialog",context,layout,false,nil)
 
 	--end
 	dialog:show()
@@ -426,7 +426,7 @@ newButtonListener = luajava.createProxy("android.view.View$OnClickListener",{
     linear:addView(newSetEdit)
     linear:addView(buttonholder)
     
-    newButtonSetDialog = luajava.newInstance("com.resurrection.blowtorch2.lib.window.LuaDialog",context,linear,false,nil)
+    newButtonSetDialog = luajava.newInstance("com.innovateanyway.btp.window.LuaDialog",context,linear,false,nil)
     newButtonSetDialog:show()
   end
 })

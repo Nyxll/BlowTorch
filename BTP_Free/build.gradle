@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.resurrection.blowtorch2'
+    namespace 'com.innovateanyway.btp.free'
     compileSdk 36
 
     defaultConfig {
@@ -20,20 +20,20 @@ android {
     productFlavors {
         btTest {
             dimension "edition"
-            applicationId "com.resurrection.blowtorch2.test"
+            applicationId "com.innovateanyway.btp.free.test"
             versionName "2.2.3-test"
             manifestPlaceholders = [
                     appLabel: "BlowTorch 2 Test",
-                    appProcess: "com.resurrection.blowtorch2.test",
+                    appProcess: "com.innovateanyway.btp.free.test",
             ]
         }
         production {
             dimension "edition"
-            applicationId "com.resurrection.blowtorch2"
+            applicationId "com.innovateanyway.btp.free"
             versionName "2.2.3"
             manifestPlaceholders = [
                     appLabel: "BlowTorch 2",
-                    appProcess: "com.resurrection.blowtorch2",
+                    appProcess: "com.innovateanyway.btp.free",
             ]
         }
     }
@@ -45,17 +45,18 @@ android {
 
     signingConfigs {
         localDebug {
-            storeFile file('../BTLib/key/debug.keystore')
+            storeFile file('../BTPLib/key/debug.keystore')
             storePassword 'android'
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            storeFile file('../BTPLib/key/btp_privatekey.keystore')
+            storePassword System.getenv('BTP_RELEASE_PASS')
+            keyAlias 'btkey'
+            keyPassword System.getenv('BTP_RELEASE_PASS')
+        }
     }
-
-    // Release is unsigned by default (F-Droid / CI sign their own builds).
-    // Local installable release: BT_LOCAL_SIGN=1 or -PbtLocalSign=true
-    def useLocalReleaseSign =
-            (System.getenv('BT_LOCAL_SIGN') == '1') || project.hasProperty('btLocalSign')
 
     buildFeatures {
         buildConfig true
@@ -63,9 +64,7 @@ android {
 
     buildTypes {
         release {
-            if (useLocalReleaseSign) {
-                signingConfig signingConfigs.localDebug
-            }
+            signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -116,5 +115,5 @@ tasks.named('preBuild').configure {
 }
 
 dependencies {
-    implementation project(':BTLib')
+    implementation project(':BTPLib')
 }

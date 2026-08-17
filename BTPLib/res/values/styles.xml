@@ -92,7 +92,7 @@
 	</style>
 
 	<!-- MainWindow: draw game edge-to-edge; status bar is transparent over content. -->
-	<style name="BlowTorch.GameWindow" parent="@style/Theme.AppCompat.NoActionBar">
+	<style name="BTPhoenix.GameWindow" parent="@style/Theme.AppCompat.NoActionBar">
 		<item name="android:windowBackground">@android:color/transparent</item>
 		<item name="android:colorBackground">@android:color/transparent</item>
 		<item name="android:statusBarColor">@android:color/transparent</item>
@@ -105,7 +105,7 @@
 	</style>
 
 	<!-- In-game toolbar: must not pull gray colorPrimary from ActionBar overlays. -->
-	<style name="BlowTorch.Game.Toolbar" parent="@style/Widget.AppCompat.Toolbar">
+	<style name="BTPhoenix.Game.Toolbar" parent="@style/Widget.AppCompat.Toolbar">
 		<item name="android:background">@android:color/transparent</item>
 		<item name="background">@android:color/transparent</item>
 		<item name="backgroundTint">@null</item>
@@ -116,30 +116,30 @@
 	</style>
 
 	<!-- Wspólny styl dialogów gry: ciemne tło crawler, nieprzezroczyste. -->
-	<style name="BlowTorch.Dialog" parent="@style/Theme.AppCompat.Dialog">
+	<style name="BTPhoenix.Dialog" parent="@style/Theme.AppCompat.Dialog">
 		<item name="android:windowBackground">@drawable/dialog_window_crawler1</item>
 		<item name="android:windowIsFloating">true</item>
 	</style>
 
 	<!-- Edge-to-edge selection dialogs (Plugins, Speedwalk, Button Sets, etc.). -->
-	<style name="BlowTorch.Dialog.FullScreen" parent="@style/BlowTorch.Dialog">
+	<style name="BTPhoenix.Dialog.FullScreen" parent="@style/BTPhoenix.Dialog">
 		<item name="android:windowIsFloating">false</item>
 		<item name="android:windowFullscreen">false</item>
 		<item name="android:statusBarColor">@android:color/transparent</item>
 		<item name="android:navigationBarColor">@android:color/black</item>
 	</style>
 
-	<style name="BlowTorch.Dialog.SlideFromRight" parent="@style/BlowTorch.Dialog">
+	<style name="BTPhoenix.Dialog.SlideFromRight" parent="@style/BTPhoenix.Dialog">
 		<item name="android:windowIsFloating">false</item>
-		<item name="android:windowAnimationStyle">@style/BlowTorch.Dialog.SlideFromRight.Animation</item>
+		<item name="android:windowAnimationStyle">@style/BTPhoenix.Dialog.SlideFromRight.Animation</item>
 	</style>
 
-	<style name="BlowTorch.Dialog.SlideFromRight.Animation">
+	<style name="BTPhoenix.Dialog.SlideFromRight.Animation">
 		<item name="android:windowEnterAnimation">@anim/slide_left_in</item>
 		<item name="android:windowExitAnimation">@anim/slide_right_out</item>
 	</style>
 
-	<style name="BlowTorch.Game.PopupMenu" parent="@style/ThemeOverlay.AppCompat.Dark">
+	<style name="BTPhoenix.Game.PopupMenu" parent="@style/ThemeOverlay.AppCompat.Dark">
 		<item name="android:popupBackground">@drawable/dialog_window_crawler1</item>
 		<item name="android:textColorPrimary">@android:color/white</item>
 	</style>
@@ -149,7 +149,7 @@
 	  visible. windowNoDisplay is only safe because FreeLauncher finishes inside
 	  onCreate and never reaches onResume.
 	-->
-	<style name="BlowTorch.Invisible" parent="@android:style/Theme.Translucent.NoTitleBar">
+	<style name="BTPhoenix.Invisible" parent="@android:style/Theme.Translucent.NoTitleBar">
 		<item name="android:windowNoDisplay">true</item>
 		<item name="android:windowBackground">@android:color/transparent</item>
 		<item name="android:windowAnimationStyle">@null</item>

@@ -1,4 +1,4 @@
--- BlowTorch 2 starter tutorial (.tutorial)
+-- BTPhoenix starter tutorial (.tutorial)
 -- Client-only notes; never sent to the MUD.
 -- Option key (plugin XML): show_on_connect — Options → Starter Tutorial → Show on connect
 
@@ -7,7 +7,7 @@ local OPTION_SHOW = "show_on_connect"
 local Colorizer = nil
 do
 	local ok, cls = pcall(function()
-		return luajava.bindClass("com.resurrection.blowtorch2.lib.service.Colorizer")
+		return luajava.bindClass("com.innovateanyway.btp.service.Colorizer")
 	end)
 	if ok and cls ~= nil then
 		Colorizer = cls
@@ -116,15 +116,14 @@ end
 
 TOPICS.welcome = function()
 	noteBlock("Starter Tutorial — Welcome",
-[[BlowTorch 2 talks to a MUD over the network, but many helpers stay on the
+[[BTPhoenix talks to a MUD over the network, but many helpers stay on the
 phone. Anything you type starting with a single dot (.) is a client command
 and is not sent to the game unless you escape it with ..
 
 Because the app covers a lot of ground for many different players, this
 tutorial (and the Help / user guide) may occasionally be slightly out of
 date in a few places. When that happens, the app itself — what it shows on
-screen — is the source of truth. Please report mistakes on GitHub:
-  https://github.com/Taracair/BlowTorch2/issues
+screen — is the source of truth.
 
 Try it now:
   • Tap NEXT / PREV / TOPICS on the pad (or type .tutorial next)
@@ -571,7 +570,7 @@ Useful .map commands
   .map conflict [list [all]|resolve|ignore <id|n>|all|purge]
   .map capture preview|apply   (Options regex; or toolbar Capture dialog)
 
-Files live under /BlowTorch/maps/ (autosave after edits).
+Files live under /BTPhoenix/maps/ (autosave after edits).
 Options → Mapper: enable, float default, opacity, follow, path auto-send,
 Use GMCP Room (also builds neighbors from Room exits), toolbar CSV
 (optional capture token), Capture Title/Exits Regex.
@@ -595,16 +594,16 @@ TOPICS.logging_export = function()
 	noteBlock("Logging and import / export",
 [[Session log (game output, ANSI stripped):
   Options → Service → Log Session to File?
-  Session Log Directory blank = /BlowTorch/session_logs/
+  Session Log Directory blank = /BTPhoenix/session_logs/
   Files: {profile}_{yyyy-MM-dd_HH-mm-ss}.txt
 
 Import / export / reset this session’s settings:
   Options → Miscellaneous → Export / Import / Reset Settings
-  Default folder: /BlowTorch/settings/ (or SAF pickers)
+  Default folder: /BTPhoenix/settings/ (or SAF pickers)
 
 Storage access (Android 11+):
   Options → Miscellaneous → Manage Storage Access
-  Grants All files access for a shared /BlowTorch/ tree
+  Grants All files access for a shared /BTPhoenix/ tree
   (settings, backups, launcher, session_logs, logs).
   Without it, the app falls back under Android/data.
 
@@ -676,7 +675,7 @@ TOPICS.stay_connected = function()
   Battery optimization…    open the system exemption flow
 
 A one-shot battery dialog may appear while connected if the OS still
-optimizes BlowTorch. Connection duration shows on the ongoing
+optimizes BTPhoenix. Connection duration shows on the ongoing
 notification and the launcher row.
 
 Use Keep Wifi Alive and battery exemption when you leave the screen
@@ -745,7 +744,7 @@ TOPICS.plugins = function()
 	noteBlock("Plugins",
 [[Overflow → Plugins lists loaded Lua plugins (for example button_window
 and starter_tutorial). Use Load to add a plugin from
-/BlowTorch/plugins/; remove one from the list to unload it.
+/BTPhoenix/plugins/; remove one from the list to unload it.
 
 Each row has an on/off toggle (lightbulb). Off keeps the plugin loaded
 but skips its triggers, aliases, timers, and .commands until you turn
@@ -976,7 +975,7 @@ function starterTutorialMaybeWelcome()
 	if not readShowOnConnect() then
 		return
 	end
-	noteBlock("Welcome to BlowTorch 2",
+	noteBlock("Welcome to BTPhoenix",
 [[Quick starter tips are available. Open the Starter Tutorial entry
 on the launcher (first row), or type .tutorial start  (or .tutorial help).
 To hide this welcome: Options → Starter Tutorial → Show on connect = off

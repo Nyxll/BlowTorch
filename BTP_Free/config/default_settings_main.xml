@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
-<blowtorch xmlversion="2">
+<btphoenix xmlversion="2">
   <window lineSize="20" spaceExtra="2" maxLines="300" fontName="monospace" fontPath="none" useExtractUI="false" useSuggest="false" keepLast="false" backspaceBugFix="false" launchEditor="true" disableColor="false" hapticFeedBackOnModify="auto" hapticFeedBackOnPress="auto" hapticFeedBackOnFlip="none" encoding="UTF-8" keepScreenOn="true" fullScreen="true" roundButtons="true" orientation="0" breakAmount="0" wordWrap="true" removeExtraColor="true" debugTelnet="false" wrapMode="1" hyperLinkMode="highlight_color_bland_only" hyperLinkColor="ff66ccff" hyperLinkEnabled="true" id="6666"/>
   <windows>
     <window name="mainDisplay" id="6666">
@@ -224,7 +224,7 @@
   		</buttonsets>
 	</plugin>
 	<plugin name="starter_tutorial" id="20">
-		<author>BlowTorch</author>
+		<author>BTPhoenix</author>
 		<description>Interactive English starter guide for new players. Disable via Options when done.</description>
 		<version>1.0</version>
 		<options title="Starter Tutorial" summary="Onboarding tips for new players.">
@@ -235,4 +235,4 @@
 		]]></script>
 	</plugin>
   </plugins>
-</blowtorch>
+</btphoenix>

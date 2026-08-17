@@ -1922,7 +1922,7 @@ function ensureLayoutSettingsOptions()
 	if missing("layout_wizard_pending") then
 		local okAdd = pcall(function()
 			local BooleanOption = luajava.bindClass(
-				"com.resurrection.blowtorch2.lib.service.plugin.settings.BooleanOption")
+				"com.innovateanyway.btp.service.plugin.settings.BooleanOption")
 			local opt = luajava.new(BooleanOption)
 			opt:setKey("layout_wizard_pending")
 			opt:setTitle("Offer button layout wizard")
@@ -1970,7 +1970,7 @@ function ensureLayoutSettingsOptions()
 		pcall(function() settings:removeOptionByKey(key) end)
 		local okAdd = pcall(function()
 			local ListOption = luajava.bindClass(
-				"com.resurrection.blowtorch2.lib.service.plugin.settings.ListOption")
+				"com.innovateanyway.btp.service.plugin.settings.ListOption")
 			local opt = luajava.new(ListOption)
 			opt:setKey(key)
 			opt:setTitle(title)
@@ -2000,7 +2000,7 @@ function ensureLayoutSettingsOptions()
 	if missing("layout_wizard_open") then
 		local okAdd = pcall(function()
 			local CallbackOption = luajava.bindClass(
-				"com.resurrection.blowtorch2.lib.service.plugin.settings.CallbackOption")
+				"com.innovateanyway.btp.service.plugin.settings.CallbackOption")
 			local opt = luajava.new(CallbackOption)
 			opt:setKey("layout_wizard_open")
 			opt:setTitle("Load button set from wizard")

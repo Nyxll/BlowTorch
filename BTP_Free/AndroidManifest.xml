@@ -31,40 +31,40 @@
           FreeLauncher stays the home screen entry so a pinned icon keeps
           resolving to the same component; changing it made the pinned shortcut
           stop working. It still does nothing but hand off to Launcher, but
-          BlowTorch.Invisible gives it no window to draw, which is what the
+          BTPhoenix.Invisible gives it no window to draw, which is what the
           blank flash before the server list actually was.
         -->
-    	<activity android:name="com.resurrection.blowtorch2.FreeLauncher"
+    	<activity android:name="com.innovateanyway.btp.free.FreeLauncher"
     	          android:label="${appLabel}"
-    	          android:theme="@style/BlowTorch.Invisible"
+    	          android:theme="@style/BTPhoenix.Invisible"
     	          android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name="com.resurrection.blowtorch2.lib.launcher.Launcher"
+        <activity android:name="com.innovateanyway.btp.launcher.Launcher"
                   android:label="${appLabel}"
                   android:exported="false">
         </activity>
-        <activity android:name="com.resurrection.blowtorch2.lib.window.MainWindow"
-        		  android:theme="@style/BlowTorch.GameWindow"
+        <activity android:name="com.innovateanyway.btp.window.MainWindow"
+        		  android:theme="@style/BTPhoenix.GameWindow"
         		  android:windowSoftInputMode="adjustNothing|stateHidden"
-        		  android:label="BlowTorch"
+        		  android:label="BTPhoenix"
 				  android:configChanges="orientation|keyboard|keyboardHidden|screenLayout|screenSize"
         		  android:launchMode = "singleTask"
         		  android:exported="false">
         		  <intent-filter>
-        		  	<action android:name="com.resurrection.blowtorch2.lib.window.MainWindow.NORMAL_MODE"/>
+        		  	<action android:name="com.innovateanyway.btp.window.MainWindow.NORMAL_MODE"/>
         		  	<category android:name="android.intent.category.DEFAULT"/>
         		  </intent-filter>
         </activity>
         
-        <service tools:replace="android:process" android:name="com.resurrection.blowtorch2.lib.service.StellarService"
+        <service tools:replace="android:process" android:name="com.innovateanyway.btp.service.StellarService"
         		 android:process=":stellar" android:exported="false"
         		 android:foregroundServiceType="specialUse">
         		 <intent-filter>
-        		 	<action android:name="com.resurrection.blowtorch2.lib.service.IStellarService.MODE_NORMAL"/>
+        		 	<action android:name="com.innovateanyway.btp.service.IStellarService.MODE_NORMAL"/>
         		 </intent-filter>
         </service>
         		  

@@ -34,7 +34,7 @@
 					android:id="@+id/done"/>
 			</LinearLayout>
 		</ScrollView>
-		<com.resurrection.blowtorch2.lib.window.TouchCatcher
+		<com.innovateanyway.btp.window.TouchCatcher
 			android:layout_height="fill_parent"
 			android:layout_width="fill_parent"
 			android:layout_alignParentTop="true"
