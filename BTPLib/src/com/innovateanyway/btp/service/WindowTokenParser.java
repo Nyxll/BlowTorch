@@ -64,6 +64,9 @@ public final class WindowTokenParser {
 		try {
 		out.startTag("", "window");
 		out.attribute("", "name", w.getName());
+		if (w.isBufferText()) {
+			out.attribute("", "bufferText", "true");
+		}
 		if (w.getId() != 0) {
 			out.attribute("", "id", Integer.toString(w.getId()));
 		}

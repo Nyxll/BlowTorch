@@ -139,7 +139,7 @@ public class LayoutElementListener implements StartElementListener {
 			try {
 				value = Integer.parseInt(a.getValue("", attribute));
 			} catch (NumberFormatException e) {
-				continue;
+				// alignParent* rules carry a "true" value rather than a number — value stays 0 and is unused for those rules.
 			}
 			try {
 				RULES rule = RULES.valueOf(attribute);

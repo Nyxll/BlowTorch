@@ -35,7 +35,7 @@ public class WindowTokenElementListener implements ElementListener {
 		mCurrentWindow.setName((a.getValue("", "name") == null) ? "mainDisplay" : a.getValue("", "name"));
 		mCurrentWindow.setBufferText((a.getValue("", "bufferText") == null) ? false : (a.getValue("", "bufferText").equals("true")) ? true : false);
 		mCurrentWindow.setId((a.getValue("", "id") == null) ? 0 : Integer.parseInt(a.getValue("", "id")));
-		mCurrentWindow.setScriptName((a.getValue("", "script") == null) ? "" : a.getValue("", "script"));
+		mCurrentWindow.setScriptName((a.getValue("", "script") == null) ? null : a.getValue("", "script"));
 		//current_window.
 	}
 

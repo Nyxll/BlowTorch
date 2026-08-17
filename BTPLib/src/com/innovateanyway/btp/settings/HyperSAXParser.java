@@ -47,6 +47,16 @@ public class HyperSAXParser extends BaseParser {
 	public HyperSettings load() throws FileNotFoundException, IOException, SAXException {
 		final HyperSettings tmp = new HyperSettings();
 		RootElement root = new RootElement("root");
+		registerListeners(root, tmp, current_timer, current_trigger, current_alias, current_dir);
+
+		Xml.parse(this.getInputStream(), Xml.Encoding.UTF_8, root.getContentHandler());
+
+		return tmp;
+	}
+
+	public static void registerListeners(final RootElement root, final HyperSettings tmp,
+			final TimerData current_timer, final TriggerData current_trigger,
+			final AliasData current_alias, final DirectionData current_dir) {
 		Element window = root.getChild(TAG_WINDOW);
 		Element data = root.getChild(TAG_SERVICE);
 		Element aliases = root.getChild(TAG_ALIASES);
@@ -348,10 +358,10 @@ public class HyperSAXParser extends BaseParser {
 			
 		});
 		
-		notificationResponder.setStartElementListener(new NotificationElementListener(new TriggerData()));
-		ackResponder.setStartElementListener(new AckElementListener(new TriggerData()));
-		toastResponder.setStartElementListener(new ToastElementListener(new TriggerData()));
-		scriptResponder.setStartElementListener(new ScriptElementListener(new TriggerData()));
+		notificationResponder.setStartElementListener(new NotificationElementListener(current_trigger));
+		ackResponder.setStartElementListener(new AckElementListener(current_trigger));
+		toastResponder.setStartElementListener(new ToastElementListener(current_trigger));
+		scriptResponder.setStartElementListener(new ScriptElementListener(current_trigger));
 		trigger.setEndElementListener(new EndElementListener() {
 
 			public void end() {
@@ -386,19 +396,13 @@ public class HyperSAXParser extends BaseParser {
 			}
 			
 		});
-		timerNotificationResponder.setStartElementListener(new NotificationElementListener(new TimerData()));
-		timerAckResponder.setStartElementListener(new AckElementListener(new TimerData()));
-		timerToastResponder.setStartElementListener(new ToastElementListener(new TimerData()));
-		timerScriptResponder.setStartElementListener(new ScriptElementListener(new TimerData()));
-		
-		
-		Xml.parse(this.getInputStream(), Xml.Encoding.UTF_8, root.getContentHandler());
-		
-		
-		return tmp; 
+		timerNotificationResponder.setStartElementListener(new NotificationElementListener(current_timer));
+		timerAckResponder.setStartElementListener(new AckElementListener(current_timer));
+		timerToastResponder.setStartElementListener(new ToastElementListener(current_timer));
+		timerScriptResponder.setStartElementListener(new ScriptElementListener(current_timer));
 	}
-	
-	private class ToastElementListener implements StartElementListener {
+
+	private static class ToastElementListener implements StartElementListener {
 
 		private Object type;
 		public ToastElementListener(Object addto) {
@@ -425,16 +429,16 @@ public class HyperSAXParser extends BaseParser {
 			
 			//current_trigger.getResponders().add(toast);
 			if(type instanceof TriggerData) {
-				current_trigger.getResponders().add(toast);
+				((TriggerData)type).getResponders().add(toast);
 			}
-			
+
 			if(type instanceof TimerData) {
-				current_timer.getResponders().add(toast);
+				((TimerData)type).getResponders().add(toast);
 			}
 		}
 	}
-	
-	private class ScriptElementListener implements StartElementListener {
+
+	private static class ScriptElementListener implements StartElementListener {
 
 		private Object type;
 		public ScriptElementListener(Object addto) {
@@ -462,17 +466,17 @@ public class HyperSAXParser extends BaseParser {
 			}
 			
 			if(type instanceof TriggerData) {
-				current_trigger.getResponders().add(scr);
+				((TriggerData)type).getResponders().add(scr);
 			}
-			
+
 			if(type instanceof TimerData) {
-				current_timer.getResponders().add(scr);
+				((TimerData)type).getResponders().add(scr);
 			}
 		}
-		
+
 	}
-	
-	private class AckElementListener implements StartElementListener {
+
+	private static class AckElementListener implements StartElementListener {
 
 		private Object type;
 		public AckElementListener(Object addto) {
@@ -502,17 +506,17 @@ public class HyperSAXParser extends BaseParser {
 			
 			//current_trigger.getResponders().add(ack);
 			if(type instanceof TriggerData) {
-				current_trigger.getResponders().add(ack);
+				((TriggerData)type).getResponders().add(ack);
 			}
-			
+
 			if(type instanceof TimerData) {
-				current_timer.getResponders().add(ack);
+				((TimerData)type).getResponders().add(ack);
 			}
 		}
-		
+
 	}
-	
-	private class NotificationElementListener implements StartElementListener {
+
+	private static class NotificationElementListener implements StartElementListener {
 		private Object type;
 		public NotificationElementListener(Object addto) {
 			type = addto;
@@ -580,13 +584,13 @@ public class HyperSAXParser extends BaseParser {
 			}
 			
 			if(type instanceof TriggerData) {
-				current_trigger.getResponders().add(responder);
+				((TriggerData)type).getResponders().add(responder);
 			}
-			
+
 			if(type instanceof TimerData) {
-				current_timer.getResponders().add(responder);
+				((TimerData)type).getResponders().add(responder);
 			}
-		}		
+		}
 	}
 
 }
