@@ -3498,7 +3498,7 @@ JNIEXPORT jint JNICALL Java_org_keplerproject_luajava_LuaState__1LgetN
 {
    lua_State * L = getStateFromCPtr( env , cptr );
 
-   return ( jint ) luaL_getn( L , ( int ) t );
+   return ( jint ) lua_objlen( L , ( int ) t );
 }
 
 
@@ -3510,9 +3510,8 @@ JNIEXPORT jint JNICALL Java_org_keplerproject_luajava_LuaState__1LgetN
 JNIEXPORT void JNICALL Java_org_keplerproject_luajava_LuaState__1LsetN
   (JNIEnv * env , jobject jobj , jobject cptr , jint t , jint n)
 {
-   lua_State * L = getStateFromCPtr( env , cptr );
-
-   luaL_setn( L , ( int ) t , ( int ) n );
+   /* luaL_setn is a no-op in Lua 5.1 (and absent entirely in LuaJIT 2.1's
+      lauxlib.h) - table length is always derived, never stored. */
 }
 
 
