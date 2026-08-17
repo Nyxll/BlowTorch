@@ -1,0 +1,1658 @@
+/*
+ * Copyright (C) Dan Block 2013
+ */
+package com.innovateanyway.btp.service;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import android.annotation.TargetApi;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.content.res.AssetManager;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Message;
+import android.os.PowerManager;
+import android.os.RemoteCallbackList;
+import android.os.RemoteException;
+import android.os.Bundle;
+import android.os.Vibrator;
+import android.util.Log;
+import com.innovateanyway.btp.R;
+import com.innovateanyway.btp.util.BlowTorchLogger;
+import com.innovateanyway.btp.util.ConnectionDuration;
+import com.innovateanyway.btp.service.plugin.Plugin;
+import com.innovateanyway.btp.speedwalk.DirectionData;
+import com.innovateanyway.btp.timer.TimerData;
+import com.innovateanyway.btp.trigger.TriggerData;
+import com.innovateanyway.btp.service.plugin.settings.EncodingOption;
+import com.innovateanyway.btp.service.plugin.settings.SettingsGroup;
+import com.innovateanyway.btp.settings.ConfigurationLoader;
+import com.innovateanyway.btp.alias.AliasData;
+
+import androidx.core.app.NotificationCompat;
+
+
+/** The implementation of the background Service handler.
+ * 
+ *	This class mostly just holds Connection objects and proxys commands made from the foreground window to the appropriate connection.
+ */
+public class StellarService extends Service {
+
+	/** Message constant indicating system startup. */
+	protected static final int MESSAGE_STARTUP = 0;
+	/** Message constant indicating a new connection launch. */
+	protected static final int MESSAGE_NEWCONENCTION = 1;
+	/** Message constant indicating that the active connection should switch to a different connection. */
+	protected static final int MESSAGE_SWITCH = 2;
+	/** Message constant indicating that the active connection should reload its settings. */
+	protected static final int MESSAGE_RELOADSETTINGS = 3;
+	/** Not really sure what this is for but I think it had something to do with debugging an ANR in the service. */
+	protected static final int MESSAGE_STOPANR = 4;
+	/** Duration of a short interval of time. */
+	private static final int SHORT_DURATION = 300;
+	/** How often to refresh connection-duration on the foreground notification. */
+	private static final int DURATION_REFRESH_MS = 30000;
+	private static final int MESSAGE_REFRESH_DURATION = 100;
+	/** The starting value for the notification id counter. */
+	private static final int NOTIFICATION_START_VALUE = 100;
+	/** Jedyne ID powiadomienia foreground (ongoing). */
+	public static final int FOREGROUND_NOTIFICATION_ID = 1;
+	/** File copy buffer size. */
+	private static final int FILE_COPY_BUFFER_SIZE = 1024;
+	/**
+	 * The activity every notification opens. Must stay in step with the
+	 * {@code android:name} the manifest declares for it — notifications name the
+	 * component by string rather than loading the Class, which used to cost a
+	 * PathClassLoader over our own APK on every refresh.
+	 */
+	private static final String MAIN_WINDOW_CLASS =
+			"com.innovateanyway.btp.window.MainWindow";
+	/** The tracker variable for monotonically increasing notification ids. */
+	private static int notificationCount = NOTIFICATION_START_VALUE;
+	/** Tracker for if the foreground window is showing or hidden.
+	 *
+	 * <p>Read it through {@link #isWindowConnected()} and write it through
+	 * {@link #setWindowShowing(boolean)} — the write side has to notice the
+	 * hidden-to-showing edge so the connections can hand over the text they
+	 * held back while nobody was looking.
+	 *
+	 * <p>volatile: written from a binder thread, read from Lua and plugin
+	 * threads. It is a status answer only — the text gate is each Connection's
+	 * own copy, guarded by the lock that guards the held text. */
+	private volatile boolean mWindowShowing = true;
+	/** The handler object used to coordinate multi-threaded efforts from the aidl callback onto the main thread. */
+	Handler mHandler = null;
+	/** The WifiLock object. */
+	private WifiManager.WifiLock mWifiLock = null;
+	/** Keeps CPU available for socket keepalive while connected. */
+	private PowerManager.WakeLock mCpuWakeLock = null;
+	/** The WifiManager object. */
+	private WifiManager mWifiManager = null;
+	/** Last completed connection durations by display name. */
+	private final HashMap<String, Long> mLastDurationMs = new HashMap<String, Long>();
+	/** Tracker for if there is a notification in use that is used by the startForeground(...) method.
+	 * @see Service.startForeground(...)
+	 */
+	private boolean mHasForegroundNotification = false;
+	/** If there is a foreground notification being used, the id will be stored in this variable.*/
+	private int mForegroundNotificationId = -1;
+	/** A map that keeps track of what notification id corresponds to which connection. */
+	private HashMap<String, Integer> mConnectionNotificationIdMap = new HashMap<String, Integer>();
+	/** A map that keeps track of what notification corresponds to which connection. */
+	private HashMap<String, Notification> mConnectionNotificationMap = new HashMap<String, Notification>();
+	/** The notification manager. */
+	private NotificationManager mNotificationManager = null;
+	/** A map of connection display names and their associated connection objects. */
+	HashMap<String, Connection> mConnections = null;
+	/** The currently "Selected" connection. */
+	String mConnectionClutch = "";
+	/** The callback list of MainWindow activities that have bound to the Service. */
+	RemoteCallbackList<IConnectionBinderCallback> mCallbacks = new RemoteCallbackList<IConnectionBinderCallback>();
+	/** The callback list of Launcher activities that have bound to the Service. */
+	RemoteCallbackList<ILauncherCallback> mLauncherCallbacks = new RemoteCallbackList<ILauncherCallback>();
+	/** The remote callback target. */
+	private IConnectionBinder.Stub mBinder = new ConnectionBinderFacade(this);
+	
+	static {
+		System.loadLibrary("sqlite3");
+		System.loadLibrary("lua");
+	}
+	
+	@Override
+	public void onLowMemory() {
+		//Log.e("SERVICE","The service has been requested to shore up memory usage, potentially going to be killed.");
+	}
+	
+	/** Implementation of onStartCommand(...) Service function.
+	 * 
+	 *  @param intent see docs
+	 *  @param flags see docs
+	 *  @param startId see docs
+	 *  @return see docs
+	 *  @see Android Documentation for Service.onStartCommand()
+	 */
+	/**
+	 * Where the ongoing notification goes when there is no connection to open.
+	 *
+	 * <p>Whatever the home screen icon opens, so the notification cannot land
+	 * somewhere the launcher never would. Asking the package manager keeps this
+	 * correct if the entry point is ever renamed — and the entry point must not
+	 * be moved anyway, because pinned icons are keyed on the component name.
+	 *
+	 * @return A pending intent, or null if this package has no launcher entry.
+	 */
+	private PendingIntent launcherPendingIntent() {
+		Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+		if (launch == null) {
+			return null;
+		}
+		launch.setFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+		return PendingIntent.getActivity(
+				this, FOREGROUND_NOTIFICATION_ID, launch, activityPendingIntentFlags());
+	}
+
+	public final int onStartCommand(final Intent intent, final int flags, final int startId) {
+		// Always promote to FGS when started via startForegroundService, including
+		// null-intent system restarts and after a previous stopForeground().
+		if (!mHasForegroundNotification) {
+			String channelId = createNotificationChannel();
+			int resId = this.getResources().getIdentifier(ConfigurationLoader.getConfigurationValue("notificationIcon", this.getApplicationContext()), "drawable", this.getPackageName());
+			if (resId == 0) {
+				resId = android.R.drawable.stat_notify_chat;
+			}
+			// This is not a splash screen. The system restarts the service with a
+			// null intent — after install -r, or on its own — and then nothing
+			// replaces this notification until a connection is made. It said
+			// "Starting…" and had no content intent, so it sat there apparently
+			// hung and did nothing when tapped. It says what is true instead, and
+			// tapping it opens the app.
+			Notification placeholder = new androidx.core.app.NotificationCompat.Builder(this, channelId)
+				.setContentTitle(ConfigurationLoader.getConfigurationValue("ongoingNotificationLabel", this))
+				.setContentText(getString(R.string.notification_status_idle))
+				.setSmallIcon(resId)
+				.setOngoing(true)
+				.setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+				.setContentIntent(launcherPendingIntent())
+				.build();
+			try {
+				startForeground(FOREGROUND_NOTIFICATION_ID, placeholder);
+				mForegroundNotificationId = FOREGROUND_NOTIFICATION_ID;
+				mHasForegroundNotification = true;
+			} catch (RuntimeException e) {
+				// A system-initiated restart runs while the app is in the
+				// background, and background FGS starts can be refused. Refused
+				// is survivable — the connect path promotes again at
+				// updateForegroundNotification — but throwing out of
+				// onStartCommand is not.
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable(
+						"StellarService.onStartCommand.startForeground", e);
+			}
+		}
+		if (intent == null) {
+			return Service.START_STICKY;
+		}
+		if (ConfigurationLoader.isTestMode(this.getApplicationContext())) {
+			Log.e("BLOWTORCH", "SHOULD SET THE UNCAUGHT EXCEPTION HANDLER HERE.");
+		}
+		// START_STICKY, not START_STICKY_COMPATIBILITY. The compatibility value
+		// restarts the service but never calls onStartCommand again, and every
+		// promotion to foreground service lives in this method or in the connect
+		// path — so a restarted service came back as a plain background service
+		// with no notification and no connection, and onCreate's cancelAll()
+		// cleared the old notification on the way in. Measured 31 July 2026 on
+		// the production build: ServiceRecord alive 4 h 53 min, its process 3
+		// minutes, callStart=false, no isForeground. It had been dying and
+		// coming back as a zombie all day. The null-intent restart this enables
+		// is exactly what the branch above already handles.
+		return Service.START_STICKY;
+	}
+
+	/** The implementation of the onCreate() Service method. */
+	public final void onCreate() {
+		
+		BlowTorchLogger.ensureLogFileAsync(this.getApplicationContext());
+		mConnections = new HashMap<String, Connection>();
+		
+		mNotificationManager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+		mNotificationManager.cancelAll();
+		
+		SharedPreferences prefs = this.getSharedPreferences("SERVICE_INFO", 0);
+		
+		LuaLibraryHelper.ensureCurrentVersion(this);
+		mHandler = new Handler(new ServiceHandler());
+
+	}
+	
+	/** There are a few things that are needed to be handled on the main thread and the aidl bridge makes
+	 * that difficult, so this is used to aggregate code onto the main thread rather than the dispatch threads.
+	 */
+	private class ServiceHandler implements Handler.Callback {
+		@Override
+		public boolean handleMessage(final Message msg) {
+			switch(msg.what) {
+			case MESSAGE_RELOADSETTINGS:
+				mConnections.get(mConnectionClutch).reloadSettings();
+				reloadWindows();
+				break;
+			case MESSAGE_STARTUP:
+				Connection active = mConnections.get(mConnectionClutch);
+				if (active != null) {
+					// A non-null pump that failed TCP (or is still handshaking) used to
+					// block forever here — UI looked "not connected" until manual reconnect.
+					if (active.isConnected()) {
+						updateForegroundNotification(
+								active.getDisplay(),
+								buildConnectedStatus(active));
+					} else {
+						active.getHandler().sendEmptyMessage(Connection.MESSAGE_STARTUP);
+					}
+				}
+				break;
+			case MESSAGE_REFRESH_DURATION:
+				refreshConnectedNotificationDuration();
+				break;
+			case MESSAGE_NEWCONENCTION:
+				Bundle b = msg.getData();
+				String display = b.getString("DISPLAY");
+				String host = b.getString("HOST");
+				int port = b.getInt("PORT");
+				
+				Connection c = mConnections.get(display);
+				if (c == null) {
+					// Build it, publish it, and only then point the clutch at it.
+					//
+					// The clutch used to move first, which left every
+					// `mConnections.get(mConnectionClutch)` in the binder facade
+					// returning null for as long as `new Connection(...)` took —
+					// and those call methods on the result without checking. A
+					// binder call landing in that window threw NullPointerException
+					// out of the service, and an exception crossing a binder call
+					// kills the *caller*: the UI process died and the player was
+					// dropped back to the launcher with the game still connected.
+					//
+					// It only bites when a second world is opened while the first
+					// is still up. With one connection the map is empty during the
+					// gap, which the facade's size check already handles; with two
+					// the map is non-empty and the lookup misses instead.
+					// Crashed here 31 July 2026, 14:44 (getWindowTokens from
+					// MainWindow.onServiceConnected).
+					c = new Connection(display, host, port, StellarService.this);
+					mConnections.put(display, c);
+					mConnectionClutch = display;
+					c.initWindows();
+				}
+				break;
+			case MESSAGE_SWITCH:
+				switchTo((String) msg.obj);
+				break;
+			default:
+				break;
+			}
+			return true;
+		}
+	}
+	
+	/** Implementation of the Service.onDestroy() method. */
+	public final void onDestroy() {
+		doShutdown();
+		super.onDestroy();
+	}
+
+	/**
+	 * Recents swipe / "kill app" often leaves this foreground service alive.
+	 * Stop looping Client.Media so music does not keep playing in the background.
+	 */
+	@Override
+	public void onTaskRemoved(final Intent rootIntent) {
+		if (mConnections != null) {
+			for (Connection c : mConnections.values()) {
+				if (c != null) {
+					c.stopGmcpMedia();
+					// The swipe is the only warning we get, and the map autosave
+					// is debounced 2 s: walk three rooms, swipe, lose three rooms.
+					c.flushMapperSaves();
+				}
+			}
+		}
+		super.onTaskRemoved(rootIntent);
+	}
+
+	/** The top level disconnect function.
+	 * 
+	 * This method is initated by a connection when it has disconnected. This method
+	 * interfaces with the foreground window if appropriate to show the disconnection message.
+	 *
+	 * @param c The connection that disconnected.
+	 */
+	public final void doDisconnect(final Connection c) {
+		String lasted = "";
+		long ms = c.getLastDurationMs();
+		if (ms <= 0L && c.getConnectedAtElapsed() > 0L) {
+			ms = android.os.SystemClock.elapsedRealtime() - c.getConnectedAtElapsed();
+		}
+		if (ms > 0L) {
+			mLastDurationMs.put(c.getDisplay(), ms);
+			lasted = " · " + getString(R.string.notification_status_lasted, ConnectionDuration.formatElapsed(ms));
+		}
+		// Reflect real state on the ongoing notification before any shutdown/dialog path.
+		updateForegroundNotification(c.getDisplay(),
+				getString(R.string.notification_status_disconnected, c.getHost()) + lasted);
+
+		//attempt to display the disconnection dialog.
+		if (c.getDisplay().equals(mConnectionClutch)) {
+		
+			final int n = mCallbacks.beginBroadcast();
+			for (int i = 0; i < n; i++) {
+				try {
+					mCallbacks.getBroadcastItem(i).doDisconnectNotice(c.getDisplay());
+				} catch (RemoteException e) {
+					// UI already gone (Back + disconnect) — do not crash the service.
+					android.util.Log.w("BlowTorch", "doDisconnectNotice: client gone", e);
+				}
+			}
+			mCallbacks.finishBroadcast();
+			
+			if (n < 1) {
+				showDisconnectedNotification(c, c.getDisplay(), c.getHost(), c.getPort());
+			}
+		} else {
+			showDisconnectedNotification(c, c.getDisplay(), c.getHost(), c.getPort());
+		}
+		
+	}
+	
+	/** Dispatches an error dialog in the foreground window.
+	 * 
+	 * @param error The error message to show.
+	 * @throws RemoteException Thrown when something has gone wrong with the aidl bridge.
+	 */
+	public final void dispatchXMLError(final String error) throws RemoteException {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			mCallbacks.getBroadcastItem(i).displayXMLError(error);
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	public void dispatchSaveError(String error) throws RemoteException {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			mCallbacks.getBroadcastItem(i).displaySaveError(error);
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	public void dispatchPluginSaveError(String plugin, String error) throws RemoteException {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			mCallbacks.getBroadcastItem(i).displayPluginSaveError(plugin,error);
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Enables Wifi KeepAlive. */
+	public final void enableWifiKeepAlive() {
+		//get the wifi manager
+		if (mWifiManager == null) {
+			mWifiManager = (WifiManager) this.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+		}
+			
+		//check if we are connected to a wifi network
+		WifiInfo info = mWifiManager.getConnectionInfo();
+		if (info.getNetworkId() != -1) {
+			//if so, grab the lock
+			//Log.e("SERVICE","ATTEMPTING TO GRAB WIFI LOCK");
+			mWifiLock = mWifiManager.createWifiLock("BLOWTORCH_WIFI_LOCK");
+			boolean held = false;
+			while (!held) {
+				mWifiLock.acquire();
+				held = mWifiLock.isHeld();
+			}
+		}
+		ensureCpuWakeLock();
+	}
+
+	private void ensureCpuWakeLock() {
+		if (mCpuWakeLock != null && mCpuWakeLock.isHeld()) {
+			return;
+		}
+		PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+		if (pm == null) {
+			return;
+		}
+		mCpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BlowTorch:ConnectionKeepalive");
+		mCpuWakeLock.setReferenceCounted(false);
+		mCpuWakeLock.acquire();
+	}
+
+	private void releaseCpuWakeLock() {
+		if (mCpuWakeLock != null && mCpuWakeLock.isHeld()) {
+			mCpuWakeLock.release();
+		}
+		mCpuWakeLock = null;
+	}
+	
+	/** Disables the wifi keep alive. */
+	public final void disableWifiKeepAlive() {
+		//if we have a wifi lock, release it
+		if (mWifiLock != null) {
+			mWifiLock.release();
+			mWifiLock = null;
+		}
+		if (mConnections == null || mConnections.isEmpty()) {
+			releaseCpuWakeLock();
+		}
+	}
+
+	public final void noteConnectionStarted(final String display) {
+		ensureCpuWakeLock();
+		scheduleDurationRefresh();
+		notifyLauncherDurationChanged();
+	}
+
+	public final void noteConnectionEnded(final String display, final long durationMs) {
+		if (display != null && durationMs > 0L) {
+			mLastDurationMs.put(display, durationMs);
+		}
+		if (mConnections == null || mConnections.isEmpty()
+				|| (mConnections.size() == 1 && mConnections.containsKey(display))) {
+			// may still be present until remove; refresh scheduler stops when none connected
+		}
+		scheduleDurationRefresh();
+		notifyLauncherDurationChanged();
+	}
+
+	private void scheduleDurationRefresh() {
+		if (mHandler == null) {
+			return;
+		}
+		mHandler.removeMessages(MESSAGE_REFRESH_DURATION);
+		boolean anyConnected = false;
+		if (mConnections != null) {
+			for (Connection c : mConnections.values()) {
+				if (c != null && c.isConnected()) {
+					anyConnected = true;
+					break;
+				}
+			}
+		}
+		if (anyConnected) {
+			mHandler.sendEmptyMessageDelayed(MESSAGE_REFRESH_DURATION, DURATION_REFRESH_MS);
+		} else {
+			releaseCpuWakeLock();
+		}
+	}
+
+	private void refreshConnectedNotificationDuration() {
+		Connection active = null;
+		if (mConnectionClutch != null && mConnections != null) {
+			active = mConnections.get(mConnectionClutch);
+		}
+		if (active != null && active.isConnected()) {
+			updateForegroundNotification(active.getDisplay(), buildConnectedStatus(active));
+		}
+		scheduleDurationRefresh();
+		notifyLauncherDurationChanged();
+	}
+
+	private String buildConnectedStatus(final Connection c) {
+		String base = getString(R.string.notification_status_connected, c.getHost(), c.getPort());
+		String dur = c.getDurationLabel();
+		if (dur == null || dur.length() == 0) {
+			return base;
+		}
+		return getString(R.string.notification_status_connected_duration, c.getHost(), c.getPort(), dur);
+	}
+
+	public final String getConnectionDurationText(final String display) {
+		if (display == null) {
+			return "";
+		}
+		Connection c = mConnections != null ? mConnections.get(display) : null;
+		if (c != null && c.isConnected()) {
+			String label = c.getDurationLabel();
+			return label == null ? "" : label;
+		}
+		Long last = mLastDurationMs.get(display);
+		if (last != null && last.longValue() > 0L) {
+			return ConnectionDuration.formatElapsed(last.longValue());
+		}
+		if (c != null) {
+			String label = c.getDurationLabel();
+			return label == null ? "" : label;
+		}
+		return "";
+	}
+
+	private void notifyLauncherDurationChanged() {
+		notifyLauncherListChanged();
+	}
+
+	/**
+	 * Tell the launcher its list is out of date, so it rebuilds it.
+	 *
+	 * <p>The callback is named {@code connectionDisconnected} but every caller
+	 * means the same thing: something changed, look again. Deliberately closing a
+	 * connection did not call it at all, so the row for a server you had just
+	 * left stayed green until something else happened to broadcast.
+	 */
+	void notifyLauncherListChanged() {
+		int n = mLauncherCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mLauncherCallbacks.getBroadcastItem(i).connectionDisconnected();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.notifyLauncherListChanged", e);
+			}
+		}
+		mLauncherCallbacks.finishBroadcast();
+	}
+	
+	/** The implementation of the bell vibrator. Connections will call this. */
+	public final void doVibrateBell() {
+		Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        vibrator.vibrate(SHORT_DURATION);
+	}
+	
+
+	/** The implementation ofthe bell notifier. Connections will call this.
+	 * 
+	 * @param display The display name of the calling connection.
+	 * @param host The host name of the calling connection.
+	 * @param port The port number for the calling connection.
+	 */
+	@SuppressWarnings("deprecation")
+	public final void doNotifyBell(final String display, final String host, final int port) { 
+		int resId = this.getResources().getIdentifier(ConfigurationLoader.getConfigurationValue("notificationIcon", this.getApplicationContext()), "drawable", this.getPackageName());
+		
+		//Notification note = new Notification(resId, "Alert!", System.currentTimeMillis());
+		
+		Context context = getApplicationContext();
+		CharSequence contentTitle = display + " - Alert!";
+		CharSequence contentText = "The server is notifying you with the bell character, 0x07.";
+		Intent notificationIntent = new Intent(
+				ConfigurationLoader.getConfigurationValue("windowAction", this.getApplicationContext()));
+		// See updateForegroundNotification: naming the component directly avoids
+		// building a classloader over our own APK just to reach one Class object.
+		notificationIntent.setClassName(this.getPackageName(), MAIN_WINDOW_CLASS);
+		notificationIntent.putExtra("DISPLAY", display);
+		notificationIntent.putExtra("HOST", host);
+		notificationIntent.putExtra("PORT", Integer.toString(port));
+		notificationIntent.setFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+	
+		PendingIntent contentIntent = PendingIntent.getActivity(this, 0, notificationIntent, activityPendingIntentFlags());
+		
+		//note.setLatestEventInfo(context, contentTitle, contentText, contentIntent);
+
+
+		NotificationCompat.Builder builder = new NotificationCompat.Builder(
+				this);
+		Notification note = builder.setContentIntent(contentIntent)
+				.setContentTitle(contentTitle)
+				.setContentText(contentText).build();
+		//mNM.notify(NOTIFICATION, notification);
+		note.icon = resId;
+		note.flags = Notification.DEFAULT_ALL;
+		
+		mNotificationManager.notify(StellarService.getNotificationId(), note);
+	}
+	
+	/** Implementation of the visual bell callback. Called from a Connection. */
+	public final void doDisplayBell() {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).doVisualBell();
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	/** Utility method for dispatching a toast message to be displayed by the foreground window. 
+	 * 
+	 * @param message The message to show.
+	 * @param longtime true for Toast.LONG, false for Toast.SHORT
+	 */
+	public final void dispatchToast(final String message, final boolean longtime) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).showMessage(message, longtime);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+			//notify listeners that data can be read
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	/** Utility method for dispatching a generic error looking dialog on the foreground window.
+	 * 
+	 * @param message The message to display.
+	 */
+	public final void dispatchDialog(final String message) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).showDialog(message);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+			//notify listeners that data can be read
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Tell the UI process to open/close/toggle/refresh the mapper overlay. */
+	public final void notifyMapperUi(final int action) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).mapperUi(action);
+			} catch (RemoteException e) {
+				// UI may have died; skip
+				com.innovateanyway.btp.util.BlowTorchLogger.logMinor("StellarService.mapper ui broadcast", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Tell the UI process that mudstd.frame events are waiting to be collected. */
+	public final void notifyFrameUi(final int action) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).frameUi(action);
+			} catch (RemoteException e) {
+				// UI may have died; skip
+				com.innovateanyway.btp.util.BlowTorchLogger.logMinor("StellarService.frame ui broadcast", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Tell the UI process to sync extra text window overlays. */
+	public final void notifyExtraTextUi(final int action) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).extraTextUi(action);
+			} catch (RemoteException e) {
+				// UI may have died; skip
+				com.innovateanyway.btp.util.BlowTorchLogger.logMinor("StellarService.extra text ui broadcast", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	/** Gets a new unique id for notifications. Always increments the value so it will be unique with each call.
+	 * 
+	 * @return the new unique identifier number.
+	 */
+	public static int getNotificationId() {
+		notificationCount += 1;
+		return Integer.valueOf(notificationCount);
+	}
+	
+	/** The end of the chain of methods that are called when a disconnection is encountered. 
+	 * 
+	 * @param c The connection that has disconnected.
+	 * @param display The display name associated with <b>c</b>
+	 * @param host The host name associated with <b>c</b>
+	 * @param port The port name associated with <b>c</b>
+	 */
+	@SuppressWarnings("deprecation")
+	private void showDisconnectedNotification(final Connection c, final String display, final String host, final int port) {
+		//if we are here it means that the server has explicitly closed the connection, and nobody was around to see it.
+		c.shutdown(); //call this to make sure all net threads are really dead, and to remove the ongoing notification and re-set the foreground notification if need be.
+		mConnections.remove(display);
+		
+		//mNM.cancel(5545);
+		int resId = this.getResources().getIdentifier(ConfigurationLoader.getConfigurationValue("notificationIcon", this.getApplicationContext()), "drawable", this.getPackageName());
+		
+		CharSequence brandName = ConfigurationLoader.getConfigurationValue("ongoingNotificationLabel", this.getApplicationContext());
+		//Notification note = new Notification(resId, brandName + " Disconnected", System.currentTimeMillis());
+		Context context = getApplicationContext();
+		CharSequence contentTitle = brandName + " Disconnected";
+		String lasted = "";
+		Long ms = mLastDurationMs.get(display);
+		if (ms != null && ms.longValue() > 0L) {
+			lasted = " · " + getString(R.string.notification_status_lasted, ConnectionDuration.formatElapsed(ms.longValue()));
+		}
+		CharSequence contentText = getString(R.string.notification_status_disconnected, host) + lasted;
+		Intent notificationIntent = null;
+		String windowAction = ConfigurationLoader.getConfigurationValue("windowAction", this.getApplicationContext());
+		notificationIntent = new Intent(windowAction);
+		
+		// See updateForegroundNotification: naming the component directly avoids
+		// building a classloader over our own APK just to reach one Class object.
+		notificationIntent.setClassName(this.getPackageName(), MAIN_WINDOW_CLASS);
+		notificationIntent.putExtra("DISPLAY", display);
+		notificationIntent.putExtra("HOST", host);
+		notificationIntent.putExtra("PORT", Integer.toString(port));
+		notificationIntent.setFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+		int id = getNotificationId();
+		PendingIntent contentIntent = PendingIntent.getActivity(this, id, notificationIntent, activityPendingIntentFlags());
+		//note.setLatestEventInfo(context, contentTitle, contentText, contentIntent);
+
+		String alertChannel = createAlertNotificationChannel();
+		NotificationCompat.Builder builder = new NotificationCompat.Builder(context, alertChannel);
+		Notification note = builder.setContentIntent(contentIntent)
+							.setContentTitle(contentTitle)
+							.setContentText(contentText)
+							.setSmallIcon(resId)
+							.setAutoCancel(true)
+							.setOnlyAlertOnce(true)
+							.setPriority(NotificationCompat.PRIORITY_DEFAULT)
+							.build();
+		//note.icon = resId;
+		//note.flags = note.flags | Notification.FLAG_AUTO_CANCEL | Notification.FLAG_ONLY_ALERT_ONCE;
+		mNotificationManager.notify(id, note);
+		
+		//now, if the launcher connection list has a listener, we should notify it that a connection has gone
+		int n = mLauncherCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mLauncherCallbacks.getBroadcastItem(i).connectionDisconnected();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.showDisconnectedNotification", e);
+			}
+		}
+		mLauncherCallbacks.finishBroadcast();
+	}
+	
+	/**
+	 * Buduje i wyświetla/odświeża jedno powiadomienie foreground dla aktywnego połączenia.
+	 */
+	public final void updateForegroundNotification(final String display, final CharSequence statusText) {
+		int resId = this.getResources().getIdentifier(
+				ConfigurationLoader.getConfigurationValue("notificationIcon", this.getApplicationContext()),
+				"drawable", this.getPackageName());
+		if (resId == 0) {
+			resId = android.R.drawable.stat_notify_chat;
+		}
+		String channelId = createNotificationChannel();
+
+		Intent notificationIntent = new Intent(
+				ConfigurationLoader.getConfigurationValue("windowAction", this.getApplicationContext()));
+		// The Class object was only ever used for the ComponentName the intent
+		// carries, but getting it built a PathClassLoader over our own APK and a
+		// second package Context on every notification refresh: 380 ms of disk
+		// reads on the service main thread, measured with StrictMode. MainWindow
+		// is declared in the manifest under exactly this name, so naming the
+		// component directly produces the identical ComponentName.
+		notificationIntent.setClassName(this.getPackageName(), MAIN_WINDOW_CLASS);
+		if (display != null) {
+			notificationIntent.putExtra("DISPLAY", display);
+		}
+		Connection active = (display != null) ? mConnections.get(display) : null;
+		if (active == null && mConnectionClutch != null && !mConnectionClutch.isEmpty()) {
+			active = mConnections.get(mConnectionClutch);
+		}
+		if (active != null) {
+			notificationIntent.putExtra("DISPLAY", active.getDisplay());
+			notificationIntent.putExtra("HOST", active.getHost());
+			notificationIntent.putExtra("PORT", Integer.toString(active.getPort()));
+		}
+		notificationIntent.setPackage(getPackageName());
+		notificationIntent.setFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+		PendingIntent contentIntent = PendingIntent.getActivity(
+				this, FOREGROUND_NOTIFICATION_ID, notificationIntent, activityPendingIntentFlags());
+
+		CharSequence brand = ConfigurationLoader.getConfigurationValue("ongoingNotificationLabel", this);
+		CharSequence title = (display != null && !display.isEmpty()) ? display : brand;
+
+		Notification note = new androidx.core.app.NotificationCompat.Builder(this, channelId)
+				.setContentTitle(title)
+				.setContentText(statusText)
+				.setSmallIcon(resId)
+				.setOngoing(true)
+				.setOnlyAlertOnce(true)
+				.setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+				.setContentIntent(contentIntent)
+				.build();
+
+		startForeground(FOREGROUND_NOTIFICATION_ID, note);
+		mForegroundNotificationId = FOREGROUND_NOTIFICATION_ID;
+		mHasForegroundNotification = true;
+	}
+
+	@SuppressWarnings("deprecation")
+	/** Method called when a connection has connected successfully. */
+	public final void showConnectionNotification(final String display, final String host, final int port) {
+		// One ongoing FGS notification only (FOREGROUND_NOTIFICATION_ID). Older code also
+		// called notify() with a unique id, which left a second "Connected" entry and made
+		// Android auto-group them as two connection notifications.
+		cancelStaleConnectionNotifications();
+		if (display != null) {
+			Integer previousId = mConnectionNotificationIdMap.get(display);
+			if (previousId != null && previousId.intValue() != FOREGROUND_NOTIFICATION_ID) {
+				mNotificationManager.cancel(previousId.intValue());
+			}
+			mConnectionNotificationIdMap.put(display, FOREGROUND_NOTIFICATION_ID);
+		}
+
+		Connection c = (display != null) ? mConnections.get(display) : null;
+		CharSequence status;
+		if (c != null) {
+			status = buildConnectedStatus(c);
+		} else {
+			status = getString(R.string.notification_status_connected, host, port);
+		}
+		updateForegroundNotification(display, status);
+		if (display != null) {
+			// Bookkeeping only — body always rebuilt by updateForegroundNotification.
+			mConnectionNotificationMap.put(display, null);
+		}
+	}
+
+	/** Drop leftover non-FGS connection notifies so only the single ongoing entry remains. */
+	private void cancelStaleConnectionNotifications() {
+		if (mNotificationManager == null) {
+			return;
+		}
+		for (Map.Entry<String, Integer> entry : new HashMap<String, Integer>(mConnectionNotificationIdMap).entrySet()) {
+			Integer id = entry.getValue();
+			if (id != null && id.intValue() != FOREGROUND_NOTIFICATION_ID) {
+				mNotificationManager.cancel(id.intValue());
+				mConnectionNotificationIdMap.put(entry.getKey(), FOREGROUND_NOTIFICATION_ID);
+			}
+		}
+		// Older builds posted getNotificationId() (100+) beside FGS id 1 — clear those leftovers.
+		int max = Math.max(notificationCount, NOTIFICATION_START_VALUE) + 5;
+		for (int id = NOTIFICATION_START_VALUE + 1; id <= max; id++) {
+			if (id != FOREGROUND_NOTIFICATION_ID) {
+				mNotificationManager.cancel(id);
+			}
+		}
+	}
+
+	/** Create notification channel. This is require for startForeground starting on Android O
+	 *
+	 * @param none
+	 */
+	@TargetApi(26)
+	public final String createNotificationChannel() {
+		com.innovateanyway.btp.util.NotificationChannels.ensureChannels(this);
+		return com.innovateanyway.btp.util.NotificationChannels.sessionChannelId(this);
+	}
+
+	@TargetApi(26)
+	public final String createAlertNotificationChannel() {
+		com.innovateanyway.btp.util.NotificationChannels.ensureChannels(this);
+		return com.innovateanyway.btp.util.NotificationChannels.alertChannelId(this);
+	}
+
+	/** Called by a connection when disconnected to remove the associated notification.
+	 * 
+	 * @param display The display name of the disconnected connection.
+	 */
+	public final void removeConnectionNotification(final String display) {
+		if (!mConnectionNotificationIdMap.containsKey(display)) { return; }
+		int id = mConnectionNotificationIdMap.get(display);
+		mConnectionNotificationIdMap.remove(display);
+		mConnectionNotificationMap.remove(display);
+		// Single FGS notification (id 1); also cancel any legacy per-connection id.
+		boolean wasForeground = (id == mForegroundNotificationId)
+				|| (id == FOREGROUND_NOTIFICATION_ID)
+				|| (mForegroundNotificationId == FOREGROUND_NOTIFICATION_ID
+						&& display != null && display.equals(mConnectionClutch));
+		if (!wasForeground) {
+			mNotificationManager.cancel(id);
+			return;
+		}
+		if (id != FOREGROUND_NOTIFICATION_ID) {
+			mNotificationManager.cancel(id);
+		}
+		this.stopForeground(true);
+		mHasForegroundNotification = false;
+
+		//get the first connection and make it the new foreground notification
+		if (mConnectionNotificationMap.size() == 0) {
+			mConnectionClutch = "";
+			mForegroundNotificationId = -1;
+			return;
+		}
+		String[] tmp = new String[mConnectionNotificationMap.size()];
+		tmp = mConnectionNotificationMap.keySet().toArray(tmp);
+		// The notification map can name a display whose Connection is already
+		// gone. Handing the clutch to one of those points the whole binder facade
+		// at nothing — same crash as the one fixed in MESSAGE_NEWCONENCTION — so
+		// the clutch only moves to a connection that is really there. The
+		// notification itself still shows the display below, live or not.
+		// One display drives both the clutch and the notification, so the bar
+		// cannot name one world while the binder facade serves another. Prefer a
+		// display whose Connection is really there: handing the clutch to one
+		// that is gone points every lookup in ConnectionBinderFacade at null,
+		// which is the crash fixed alongside this in MESSAGE_NEWCONENCTION.
+		String chosen = tmp[0];
+		for (String candidate : tmp) {
+			if (mConnections.get(candidate) != null) {
+				chosen = candidate;
+				break;
+			}
+		}
+		Connection next = mConnections.get(chosen);
+		mConnectionClutch = next == null ? "" : chosen;
+		mConnectionNotificationIdMap.put(chosen, FOREGROUND_NOTIFICATION_ID);
+		if (next != null) {
+			updateForegroundNotification(next.getDisplay(), buildConnectedStatus(next));
+		} else {
+			// Nothing in the map is live any more. The notification still names a
+			// display rather than going blank; the clutch names none.
+			updateForegroundNotification(chosen,
+					getString(R.string.notification_status_connected, "?", 0));
+		}
+	}
+	
+	/** The generic top level shutdown routine. Attempts to gracefully shut down all active connections. */
+	public final void doShutdown() {
+		
+		for (Connection c : mConnections.values()) {
+			c.shutdown();
+			c = null;
+		}
+		
+		this.stopForeground(true);
+		mHasForegroundNotification = false;
+		mForegroundNotificationId = -1;
+		this.stopSelf();
+	}
+	
+	/** The implementation of Service.onBind().
+	 * 
+	 * @param arg0 the Intent that was used to start this service.
+	 * @return the IBinder to give to the foreground process that is requesting to bind.
+	 * @see Android AIDL docs.
+	 */
+	public final IBinder onBind(final Intent arg0) {
+		return mBinder;
+	}
+
+	/** Setter method for mConnectionClutch.
+	 * 
+	 * @param connection The new connection to make active.
+	 */
+	public final void setClutch(final String connection) {
+		mConnectionClutch = connection;
+	}
+
+	/** Utility method to switch the active connection. 
+	 * 
+	 * @param display The display name of the connection to switch to.
+	 */
+	public final void switchTo(final String display) {
+		setClutch(display);
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).markWindowsDirty();
+				mCallbacks.getBroadcastItem(i).loadWindowSettings();
+				mCallbacks.getBroadcastItem(i).loadSettings();
+				mCallbacks.getBroadcastItem(i).reloadBuffer();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.switchTo", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	/** Generic method to make the currently active connection reload its windows. */
+	public final void reloadWindows() {
+		int n = mCallbacks.beginBroadcast();
+		
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(0).loadWindowSettings();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.reloadWindows", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+
+	/** Open a browser/viewer for an MCP displayurl. */
+	public final void launchUrl(final String url) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).launchUrl(url);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Show MCP simpleedit dialog on the foreground activity. */
+	public final void showMcpSimpleEdit(final String reference, final String title,
+			final String type, final String content) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).showMcpSimpleEdit(reference, title, type, content);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Dispatches data to the foreground window.
+	 * 
+	 * @param data the data to send.
+	 */
+	public final void sendRawDataToWindow(final byte[] data) {
+		//service.sendRawDataToWindow(data);
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).rawDataIncoming(data);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.sendRawDataToWindow", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Utility method for checking weather or not the window is showing.
+	 * 
+	 * @return true if the window is showing, false if the window is not showing.
+	 */
+	public final boolean isWindowConnected() {
+		return mWindowShowing;
+	}
+
+	/** Record whether the game window is on screen, and catch up if it just came back.
+	 *
+	 * <p>While it is off screen the connections stop pushing text at the UI
+	 * (see {@code Connection.notifyMainWindow}) and hold it in the window
+	 * buffers they own, which is where it belonged anyway. Coming back is the
+	 * only moment anything is owed, so the flush happens here rather than on a
+	 * poll.
+	 *
+	 * <p>Idempotent on purpose: MainWindow says "showing" from both
+	 * onServiceConnected and onResume, and only one of those runs on any given
+	 * return.
+	 *
+	 * @param show Whether the game window is now on screen.
+	 */
+	public final void setWindowShowing(final boolean show) {
+		mWindowShowing = show;
+		if (mConnections == null) {
+			return;
+		}
+		// Told, not deduced from an edge here. Each connection keeps its own
+		// copy of this under the lock that guards the held text, which is what
+		// lets it clear the flag and hand the text over as one step; an edge
+		// test out here would also lose the transition whenever a connection
+		// arrives between the two calls.
+		for (Connection c : mConnections.values()) {
+			if (c == null) {
+				continue;
+			}
+			if (show) {
+				c.flushTextHeldWhileHidden();
+			} else {
+				c.holdTextWhileHidden();
+			}
+		}
+	}
+
+	/** The utility method to clear all buttons. I don't think that this is actually used, as this code
+	 * has been folded into the plugin.
+	 */
+	public final void doClearAllButtons() {
+		
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).clearAllButtons();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doClearAllButtons", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the working code to set the current color debug mode for the foreground window.
+	 * 
+	 * @param iarg The color debug mode to enter.
+	 */
+	public final void doExecuteColorDebug(final Integer iarg) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).executeColorDebug(iarg);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Working implementation of the dirty exit. That is to close the app without closing the connections first. */
+	public final void doDirtyExit() {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).invokeDirtyExit();
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Working implementation of the method that sets the fullscreen option in the foreground window.
+	 * 
+	 * @param set True for fullscreen, false for not fullscreen.
+	 */
+	public final void doExecuteFullscreen(final boolean set) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setScreenMode(set);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Working implementation of the method that pops up the keyboard in the foreground window.
+	 * 
+	 * @param text The text to add to the input bar.
+	 * @param dopopup True to pop up the keyboard.
+	 * @param doadd True to apppend text to the input bar.
+	 * @param doflush True to flush the input bar.
+	 * @param doclear True to clear the input bar.
+	 * @param doclose True to close the keyboard.
+	 */
+	public final void doShowKeyboard(final String text, final boolean dopopup, final boolean doadd, final boolean doflush, final boolean doclear, final boolean doclose) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).showKeyBoard(text, dopopup, doadd, doflush, doclear, doclose);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+			//notify listeners that data can be read
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	public final void doInputBarSelectAll() {
+		broadcastInputBarAction(1);
+	}
+	
+	public final void doInputBarCopy() {
+		broadcastInputBarAction(2);
+	}
+	
+	public final void doInputBarPaste() {
+		broadcastInputBarAction(3);
+	}
+	
+	public final void doInputBarCursorToStart() {
+		broadcastInputBarAction(4);
+	}
+	
+	public final void doInputBarCursorToEnd() {
+		broadcastInputBarAction(5);
+	}
+
+	public final void doInputBarCut() {
+		broadcastInputBarAction(6);
+	}
+
+	public final void doInputBarCursorStep(final int delta) {
+		broadcastInputBarActionWithArg(7, delta);
+	}
+
+	public final void doInputBarCursorVertical(final int delta) {
+		broadcastInputBarActionWithArg(8, delta);
+	}
+
+	/** mode: {@link #INPUT_EDIT_TOOLS_TOGGLE}, {@link #INPUT_EDIT_TOOLS_ON}, {@link #INPUT_EDIT_TOOLS_OFF}. */
+	public static final int INPUT_EDIT_TOOLS_TOGGLE = 0;
+	public static final int INPUT_EDIT_TOOLS_ON = 1;
+	public static final int INPUT_EDIT_TOOLS_OFF = 2;
+
+	/** Expand / collapse / toggle the Edit tools strip (same as the Edit button). */
+	public final void doInputBarEditTools(final int mode) {
+		broadcastInputBarActionWithArg(9, mode);
+	}
+
+	public final void doScrollbackSearch(final String query) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).openScrollbackSearch(query == null ? "" : query);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** nav: -1 previous, 1 next, 0 close */
+	public final void doScrollbackSearchNav(final int nav) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).scrollbackSearchNav(nav);
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	private void broadcastInputBarAction(final int action) {
+		broadcastInputBarActionWithArg(action, 0);
+	}
+
+	private void broadcastInputBarActionWithArg(final int action, final int arg) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				switch (action) {
+				case 1:
+					mCallbacks.getBroadcastItem(i).inputBarSelectAll();
+					break;
+				case 2:
+					mCallbacks.getBroadcastItem(i).inputBarCopy();
+					break;
+				case 3:
+					mCallbacks.getBroadcastItem(i).inputBarPaste();
+					break;
+				case 4:
+					mCallbacks.getBroadcastItem(i).inputBarCursorToStart();
+					break;
+				case 5:
+					mCallbacks.getBroadcastItem(i).inputBarCursorToEnd();
+					break;
+				case 6:
+					mCallbacks.getBroadcastItem(i).inputBarCut();
+					break;
+				case 7:
+					mCallbacks.getBroadcastItem(i).inputBarCursorStep(arg);
+					break;
+				case 8:
+					mCallbacks.getBroadcastItem(i).inputBarCursorVertical(arg);
+					break;
+				case 9:
+					mCallbacks.getBroadcastItem(i).inputBarEditTools(arg);
+					break;
+				default:
+					break;
+				}
+			} catch (RemoteException e) {
+				throw new RuntimeException(e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Utility method to mark the foreground window settings as dirty, so they are reloaded at next opportunity. */
+	public final void markWindowsDirty() {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).markWindowsDirty();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.markWindowsDirty", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Utility method to mark the foreground window (non-window) settings as dirty so they are reloaded. */
+	public final void markSettingsDirty() {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).markSettingsDirty();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.markSettingsDirty", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the working method that sets the foreground window input bar's keep last setting.
+	 * 
+	 * @param value True for keeplast, false for clear when command is sent.
+	 */
+	public final void dispatchKeepLast(final Boolean value) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setKeepLast((boolean) value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.dispatchKeepLast", e);
+			}
+		}
+		
+		mCallbacks.finishBroadcast();
+		
+	}
+
+	/** Updates the foreground window input bar multiline growth setting. */
+	public final void dispatchGrowInputBar(final Boolean value) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setGrowInputBar((boolean) value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.dispatchGrowInputBar", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+	
+	/** Implementation of the working method that sets the foreground window trigger editor regex warning message state.
+	 * 
+	 * @param value True for show warning, false for no warning.
+	 */
+	public final void dispatchShowRegexWarning(final Boolean value) {
+		final int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setRegexWarning((boolean) value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.dispatchShowRegexWarning", e);
+			}
+		}
+		
+		mCallbacks.finishBroadcast();
+		
+	}
+	
+	/** Utility method that updates the internal lua libraries and files.
+	 * 
+	 * @throws NameNotFoundException Thrown when the package manager doesn't find the right package (never happens).
+	 * @throws IOException Thrown when there is a disk i/o error.
+	 */
+	private void updateLibs() throws NameNotFoundException, IOException {
+		ApplicationInfo ai = this.getPackageManager().getApplicationInfo(this.getPackageName(), PackageManager.GET_META_DATA);
+		String dataDir = ai.dataDir;
+		File libs = new File(dataDir + "/lua/lib");
+		deleteRecursive(libs);
+		File share = new File(dataDir + "/lua/share");
+		deleteRecursive(share);
+		
+		File lualib = new File(dataDir + "/lua/lib/5.1/");
+		if (!lualib.exists()) { lualib.mkdirs(); }
+		
+		File luashare = new File(dataDir + "/lua/share/5.1/");
+		if (!luashare.exists()) { luashare.mkdirs(); }
+		
+		File luares = new File(dataDir + "/lua/share/5.1/res");
+		if (!luares.exists()) { luares.mkdirs(); }
+		
+		File luareshdpi = new File(dataDir + "/lua/share/5.1/res/hdpi");
+		if (!luareshdpi.exists()) { luareshdpi.mkdirs(); }
+		File luaresmdpi = new File(dataDir + "/lua/share/5.1/res/mdpi");
+		if (!luaresmdpi.exists()) { luaresmdpi.mkdirs(); }
+		File luaresldpi = new File(dataDir + "/lua/share/5.1/res/ldpi");
+		if (!luaresldpi.exists()) { luaresldpi.mkdirs(); }
+		
+		
+		//copy new file.
+		AssetManager assetManager = this.getAssets();
+		String[] files = null;
+		try {
+			files = assetManager.list("lib/lua/5.1");
+		} catch (IOException e) {
+			com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.updateLibs", e);
+		}
+		
+		if (files != null) {
+		for (String filename : files) {
+			//Log.e("asset name:","name:"+filename);
+			InputStream in = assetManager.open("lib/lua/5.1/" + filename);
+			File tmp = new File(lualib, filename);
+			if (!tmp.exists()) { tmp.createNewFile(); }
+			OutputStream out = new FileOutputStream(tmp);
+			copyfile(in, out);
+			in.close();
+			in = null;
+			out.flush();
+			out.close();
+			out = null;
+		}
+		}
+		
+		files = assetManager.list("share/lua/5.1");
+		for (String filename : files) {
+			if (!filename.equals("res")) {
+				copyAssetPath(assetManager, "share/lua/5.1/" + filename, new File(luashare, filename));
+			}
+		}
+		
+		
+		files = assetManager.list("share/lua/5.1/res/hdpi");
+		for (String filename : files) {
+			InputStream in = assetManager.open("share/lua/5.1/res/hdpi/" + filename);
+			File tmp = new File(luareshdpi, filename);
+			if (!tmp.exists()) { tmp.createNewFile(); }
+			OutputStream out = new FileOutputStream(tmp);
+			copyfile(in, out);
+			in.close();
+			in = null;
+			out.flush();
+			out.close();
+			out = null;
+		}
+		
+		files = assetManager.list("share/lua/5.1/res/mdpi");
+		for (String filename : files) {
+			InputStream in = assetManager.open("share/lua/5.1/res/mdpi/" + filename);
+			File tmp = new File(luaresmdpi, filename);
+			if (!tmp.exists()) { tmp.createNewFile(); }
+			OutputStream out = new FileOutputStream(tmp);
+			copyfile(in, out);
+			in.close();
+			in = null;
+			out.flush();
+			out.close();
+			out = null;
+		}
+		
+		files = assetManager.list("share/lua/5.1/res/ldpi");
+		for (String filename : files) {
+			InputStream in = assetManager.open("share/lua/5.1/res/ldpi/" + filename);
+			File tmp = new File(luaresldpi, filename);
+			if (!tmp.exists()) { tmp.createNewFile(); }
+			OutputStream out = new FileOutputStream(tmp);
+			copyfile(in, out);
+			in.close();
+			in = null;
+			out.flush();
+			out.close();
+			out = null;
+		}
+	}
+	
+	/** Copy a single asset file or recursively copy an asset directory tree. */
+	private void copyAssetPath(final AssetManager assetManager, final String assetPath, final File dest)
+			throws IOException {
+		String[] children = assetManager.list(assetPath);
+		if (children == null || children.length == 0) {
+			File parent = dest.getParentFile();
+			if (parent != null && !parent.exists()) {
+				parent.mkdirs();
+			}
+			InputStream in = assetManager.open(assetPath);
+			OutputStream out = new FileOutputStream(dest);
+			copyfile(in, out);
+			in.close();
+			out.flush();
+			out.close();
+			return;
+		}
+		if (!dest.exists()) {
+			dest.mkdirs();
+		}
+		for (String child : children) {
+			copyAssetPath(assetManager, assetPath + "/" + child, new File(dest, child));
+		}
+	}
+
+	/** Recursive folder deletion routine. Thanks android API for not having one.
+	 * 
+	 * @param file The path to recursively delete.
+	 */
+	private void deleteRecursive(final File file) {
+		if (file.isDirectory()) {
+			for (File child : file.listFiles()) {
+				deleteRecursive(child);
+			}
+		} else {
+			file.delete();
+		}
+	}
+	
+	/** Copy file routine.
+	 * 
+	 * @param in Input stream to read from.
+	 * @param out Output stream to write to.
+	 * @throws IOException Thrown when there is a problem.
+	 */
+	private void copyfile(final InputStream in, final OutputStream out) throws IOException {
+		byte[] buffer = new byte[FILE_COPY_BUFFER_SIZE];
+		int read;
+		while ((read = in.read(buffer)) != -1) {
+			out.write(buffer, 0, read);
+		}
+	}
+
+	/** Implementation of the method that sets the preferred orientation for the foreground window.
+	 * 
+	 * @param value Integer value, 1= portrait, 2=landscape, 3=auto
+	 */
+	public final void doExecuteSetOrientation(final Integer value) {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setOrientation(value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doExecuteSetOrientation", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the method that sets the keep screen on in the foreground window. 
+	 * 
+	 * @param value True, screen stays on, false screen does not stay on.
+	 */
+	public final void doExecuteKeepScreenOn(final Boolean value) {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setKeepScreenOn(value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doExecuteKeepScreenOn", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the method that sets the option for a fullscreen editor in the foreground window.
+	 * 
+	 * @param value True to use fullscreen editor, false to not.
+	 */
+	public final void doExecuteFullscreenEditor(final Boolean value) {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setUseFullscreenEditor(value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doExecuteFullscreenEditor", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the method that sets the preference for weather or not to use suggestions in the foreground window editor.
+	 * 
+	 * @param value True to use suggestions, false to not.
+	 */
+	public final void doExecuteUseSuggestions(final Boolean value) {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setUseSuggestions(value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doExecuteUseSuggestions", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Ask the foreground activity to re-read connection options (e.g. floating buttons). */
+	public final void doExecuteRequestLoadSettings() {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).loadSettings();
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable(
+						"StellarService.doExecuteRequestLoadSettings", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	/** Implementation of the method that sets the compatibility mode preference for the foreground window's editor.
+	 * 
+	 * @param value True to use compatibility mode, false to not.
+	 */
+	public final void doExecuteCompatibilityMode(final Boolean value) {
+		int n = mCallbacks.beginBroadcast();
+		for (int i = 0; i < n; i++) {
+			try {
+				mCallbacks.getBroadcastItem(i).setCompatibilityMode(value);
+			} catch (RemoteException e) {
+				com.innovateanyway.btp.util.BlowTorchLogger.logThrowable("StellarService.doExecuteCompatibilityMode", e);
+			}
+		}
+		mCallbacks.finishBroadcast();
+	}
+
+	private static int activityPendingIntentFlags() {
+		int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+			flags |= PendingIntent.FLAG_IMMUTABLE;
+		}
+		return flags;
+	}
+
+}

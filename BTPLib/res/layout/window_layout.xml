@@ -45,7 +45,7 @@
             <!-- importantForAutofill="no" + BetterEditText.getAutofillType()=NONE:
                  a MUD command line is never a credential field. The XML flag alone
                  is not enough on Android 14+; see BetterEditText. -->
-            <com.resurrection.blowtorch2.lib.window.BetterEditText
+            <com.innovateanyway.btp.window.BetterEditText
                 android:id="@+id/textinput"
                 android:layout_width="0dip"
                 android:layout_height="wrap_content"
@@ -110,9 +110,9 @@
 
         </LinearLayout>
 
-        <com.resurrection.blowtorch2.lib.window.NoTouchActionBar
+        <com.innovateanyway.btp.window.NoTouchActionBar
             android:id="@+id/my_toolbar"
-            style="@style/BlowTorch.Game.Toolbar"
+            style="@style/BTPhoenix.Game.Toolbar"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_above="@id/inputbar"

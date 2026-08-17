@@ -368,7 +368,7 @@ local function presentEditorOptionsSheet(scroller, footer, screenH)
   root:addView(spacer)
   root:addView(panel)
 
-  local LuaDialog = luajava.bindClass("com.resurrection.blowtorch2.lib.window.LuaDialog")
+  local LuaDialog = luajava.bindClass("com.innovateanyway.btp.window.LuaDialog")
   sheetDialog = luajava.new(LuaDialog, context, root, false, nil, LuaDialog.LAYOUT_BOTTOM_SHEET)
   dialog = sheetDialog
   applyPanelMode()

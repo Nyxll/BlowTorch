@@ -37,7 +37,7 @@
           android:layout_height="wrap_content"
           android:textSize="24dip"
           android:textStyle="bold"
-          android:text="BlowTorch"/>
+          android:text="BTPhoenix"/>
       </LinearLayout>
 
       <TextView

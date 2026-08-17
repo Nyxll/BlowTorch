@@ -747,7 +747,7 @@ function showWizard(state)
 
 	local function openColorPicker()
 		local listener = luajava.createProxy(
-			"com.resurrection.blowtorch2.lib.button.ColorPickerDialog$OnColorChangedListener", {
+			"com.innovateanyway.btp.button.ColorPickerDialog$OnColorChangedListener", {
 			colorChanged = function(color)
 				primaryColor = tonumber(color) or primaryColor
 				-- Keep selected as green-ish with the same alpha.
@@ -762,7 +762,7 @@ function showWizard(state)
 		})
 		local ok = pcall(function()
 			local dlg = luajava.newInstance(
-				"com.resurrection.blowtorch2.lib.button.ColorPickerDialog",
+				"com.innovateanyway.btp.button.ColorPickerDialog",
 				context, listener, primaryColor)
 			dlg:show()
 		end)

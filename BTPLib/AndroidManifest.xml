@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:name="com.resurrection.blowtorch2.lib.BlowTorchApp" android:label="BlowTorch" android:theme="@android:style/Theme.NoTitleBar">
-        <activity android:name="com.resurrection.blowtorch2.lib.window.MainWindow"
+    <application android:name="com.innovateanyway.btp.BlowTorchApp" android:label="BTPhoenix" android:theme="@android:style/Theme.NoTitleBar">
+        <activity android:name="com.innovateanyway.btp.window.MainWindow"
         		  android:windowSoftInputMode="adjustNothing|stateHidden"
-        		  android:label="BlowTorch"
+        		  android:label="BTPhoenix"
 				  android:configChanges="orientation|keyboard|keyboardHidden|screenLayout|screenSize"
         		  android:launchMode="singleTask"
         		  android:exported="false">
         		  <intent-filter>
-        		  	<action android:name="com.resurrection.blowtorch2.lib.window.MainWindow"/>
+        		  	<action android:name="com.innovateanyway.btp.window.MainWindow"/>
         		  	<category android:name="android.intent.category.DEFAULT"/>
         		  </intent-filter>
         </activity>
-        <service android:name="com.resurrection.blowtorch2.lib.service.StellarService"
+        <service android:name="com.innovateanyway.btp.service.StellarService"
         		 android:process=":remote"
         		 android:exported="false"
         		 android:foregroundServiceType="specialUse">
         		 <intent-filter>
-        		 	<action android:name="com.resurrection.blowtorch2.lib.service.IStellarService"/>
+        		 	<action android:name="com.innovateanyway.btp.service.IStellarService"/>
         		 </intent-filter>
         </service>
         		  

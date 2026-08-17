@@ -1,0 +1,39 @@
+package com.innovateanyway.btp.window;
+
+import com.innovateanyway.btp.settings.ConfigurationLoader;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.content.pm.PackageManager.NameNotFoundException;
+import android.os.Bundle;
+import android.view.Window;
+import android.widget.TextView;
+
+/**
+ * About dialog (launcher + session overflow).
+ * Crash log actions live in {@link CrashReportDialog}.
+ */
+public class AboutDialog extends Dialog {
+
+	public AboutDialog(Context context) {
+		super(context);
+	}
+
+	public void onCreate(Bundle b) {
+		super.onCreate(b);
+
+		this.getWindow().requestFeature(Window.FEATURE_NO_TITLE);
+
+		this.setContentView(ConfigurationLoader.getAboutDialogResource(this.getContext()));
+
+		try {
+			String str = this.getContext().getPackageManager().getPackageInfo(this.getContext().getPackageName(), Context.CONTEXT_INCLUDE_CODE).versionName;
+			int abtid = this.getContext().getResources().getIdentifier("blowtorch_about", "id", this.getContext().getPackageName());
+			TextView v = (TextView) this.findViewById(abtid);
+			v.setText("BTPhoenix " + str);
+		} catch (NameNotFoundException e) {
+			e.printStackTrace();
+		}
+	}
+
+}

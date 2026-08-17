@@ -126,7 +126,7 @@
         android:layout_below="@id/mapper_title_bar"
         android:layout_above="@+id/mapper_bottom_chrome">
 
-        <com.resurrection.blowtorch2.lib.mapper.MapperView
+        <com.innovateanyway.btp.mapper.MapperView
             android:id="@+id/mapper_view"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />

@@ -10,7 +10,7 @@ end
 
 local SRC = scriptDir() .. "/../../../assets/share/lua/5.1/editoroptionsdialog.lua"
 local JAVA = scriptDir()
-	.. "/../../../../BTLib/src/com/resurrection/blowtorch2/lib/window/LuaDialog.java"
+	.. "/../../../../BTPLib/src/com/innovateanyway/btp/window/LuaDialog.java"
 
 local function readLines(path)
 	local lines = {}

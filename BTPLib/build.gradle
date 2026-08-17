@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace 'com.resurrection.blowtorch2.lib'
+    namespace 'com.innovateanyway.btp'
     compileSdk 36
 
     defaultConfig {

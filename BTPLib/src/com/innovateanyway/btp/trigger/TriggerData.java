@@ -1,0 +1,394 @@
+package com.innovateanyway.btp.trigger;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import com.innovateanyway.btp.responder.TriggerResponder;
+import com.innovateanyway.btp.responder.ack.AckResponder;
+import com.innovateanyway.btp.responder.color.ColorAction;
+import com.innovateanyway.btp.responder.gag.GagAction;
+import com.innovateanyway.btp.responder.notification.NotificationResponder;
+import com.innovateanyway.btp.responder.replace.ReplaceResponder;
+import com.innovateanyway.btp.responder.script.ScriptResponder;
+import com.innovateanyway.btp.responder.setvariable.SetVariableResponder;
+import com.innovateanyway.btp.responder.toast.ToastResponder;
+import com.innovateanyway.btp.trigger.condition.ConditionGroup;
+
+import android.os.Parcel;
+import android.os.Parcelable;
+
+public class TriggerData implements Parcelable {
+
+	private String name;
+	private String pattern;
+	private boolean interpretAsRegex;
+	private boolean fireOnce;
+	
+	private boolean fired = false;
+	
+	private boolean hidden = false;
+	
+	private boolean enabled = true;
+	
+	private boolean save = true;
+	private int sequence = DEFAULT_SEQUENCE;
+	private boolean keepEvaluating = DEFAULT_KEEPEVAL;
+	private String group = DEFAULT_GROUP;
+	private List<TriggerResponder> responders;
+	private ConditionGroup conditions;
+	
+	private Pattern p = null;
+	private Matcher m = null;
+	//private Matcher m = null;
+	
+	public TriggerData() {
+		name = "";
+		pattern = "";
+		interpretAsRegex = false;
+		responders = new ArrayList<TriggerResponder>();
+		conditions = new ConditionGroup();
+		fireOnce = false;
+		hidden = false;
+		enabled = true;
+		sequence = DEFAULT_SEQUENCE;
+		group = DEFAULT_GROUP;
+		keepEvaluating = DEFAULT_KEEPEVAL;
+		buildData();
+	}
+	
+	public TriggerData copy() {
+		TriggerData tmp = new TriggerData();
+		tmp.name = this.name;
+		tmp.pattern = this.pattern;
+		tmp.interpretAsRegex = this.interpretAsRegex;
+		tmp.fireOnce = this.fireOnce;
+		tmp.hidden = this.hidden;
+		tmp.enabled = this.enabled;
+		tmp.sequence = this.sequence;
+		tmp.group = this.group;
+		tmp.keepEvaluating = this.keepEvaluating;
+		for(TriggerResponder responder : this.responders) {
+			tmp.responders.add(responder.copy());
+		}
+		tmp.conditions = this.conditions != null ? this.conditions.copy() : new ConditionGroup();
+		tmp.buildData();
+		return tmp;
+	}
+	
+	/**
+	 * The complaint from the last pattern that would not compile, or null.
+	 *
+	 * @return Text fit to show the player, naming what is wrong with the pattern.
+	 */
+	public String getPatternError() {
+		return patternError;
+	}
+
+	private String patternError;
+
+	private void buildData() {
+		//if(p == null || p.equals("")) return;
+		patternError = null;
+		if (this.interpretAsRegex) {
+			try {
+				this.p = Pattern.compile(pattern);
+			} catch (java.util.regex.PatternSyntaxException bad) {
+				// A player's regex is untrusted input, and this runs in two
+				// places that must not die on it: the trigger editor, on the UI
+				// thread, and the settings parser while loading a profile. An
+				// unguarded compile here meant one mistyped bracket could crash
+				// the editor, and — once saved — stop the whole profile loading.
+				patternError = bad.getDescription() != null
+						? bad.getDescription() + " (at position " + bad.getIndex() + ")"
+						: bad.getMessage();
+				com.innovateanyway.btp.util.BlowTorchLogger.logMinor(
+						"TriggerData.buildData: bad pattern in trigger '" + name + "'", bad);
+				// Fall back to matching the text literally. It is what the player
+				// typed, so it stays predictable, and a trigger that quietly
+				// matches nothing is harder to notice than one that misbehaves.
+				this.p = Pattern.compile(Pattern.quote(pattern));
+			}
+		} else {
+			// Pattern.quote rather than hand-built \Q...\E: a literal trigger
+			// containing "\E" ended the quoted span early and left the rest of
+			// the text to be read as a regex, which threw on the next bracket.
+			this.p = Pattern.compile(Pattern.quote(pattern));
+		}
+		this.m = p.matcher("");
+	}
+	
+	public Matcher getMatcher() {
+		return m;
+	}
+
+	public boolean equals(Object o) {
+		if(o == this) return true;
+		if(!(o instanceof TriggerData)) return false;
+		TriggerData test = (TriggerData)o;
+		if(!test.name.equals(this.name)) return false;
+		if(!test.pattern.equals(this.pattern)) return false;
+		if(test.interpretAsRegex != this.interpretAsRegex) return false;
+		if(test.fireOnce != this.fireOnce) return false;
+		if(test.hidden != this.hidden) return false;
+		if(test.enabled != this.enabled) return false;
+		if(test.sequence != this.sequence) return false;
+		if(test.group != this.group) return false;
+		if(test.keepEvaluating != this.keepEvaluating) return false;
+		ConditionGroup otherCond = test.conditions != null ? test.conditions : new ConditionGroup();
+		ConditionGroup myCond = this.conditions != null ? this.conditions : new ConditionGroup();
+		if(!otherCond.equals(myCond)) return false;
+		if(test.responders.size() != this.responders.size()) return false;
+		Iterator<TriggerResponder> test_responders = test.responders.iterator();
+		Iterator<TriggerResponder> my_responders = this.responders.iterator();
+		while(test_responders.hasNext()) {
+			TriggerResponder test_responder = test_responders.next();
+			TriggerResponder my_responder = my_responders.next();
+			
+			if(!test_responder.equals(my_responder)) return false;
+		}
+		
+		return true;
+	}
+	
+	public static final Parcelable.Creator<TriggerData> CREATOR = new Parcelable.Creator<TriggerData>() {
+
+		public TriggerData createFromParcel(Parcel arg0) {
+			return new TriggerData(arg0);
+		}
+
+		public TriggerData[] newArray(int arg0) {
+			return new TriggerData[arg0];
+		}
+	};
+	public static final int DEFAULT_SEQUENCE = 10;
+	public static final String DEFAULT_GROUP = "";
+	public static final boolean DEFAULT_KEEPEVAL = true;
+	public TriggerData(Parcel in) {
+		readFromParcel(in);
+		// readFromParcel uses the pattern-then-flag order, so this rebuild used to
+		// be what kept triggers crossing the binder healthy while ones read from
+		// the profile XML were not. setInterpretAsRegex rebuilds now, so this is
+		// belt and braces rather than load-bearing.
+		buildData();
+	}
+	
+	public void readFromParcel(Parcel in) {
+		setName(in.readString());
+		setPattern(in.readString());
+		setResponders(new ArrayList<TriggerResponder>());
+		setInterpretAsRegex( (in.readInt() == 1) ? true : false);
+		setFireOnce ((in.readInt() == 1) ? true : false);
+		setHidden( (in.readInt() == 1) ? true : false);
+		setEnabled( (in.readInt() == 1) ? true : false);
+		setSequence((in.readInt()));
+		setGroup(in.readString());
+		setKeepEvaluating((in.readInt() == 1) ? true : false);
+		int numresponders = in.readInt();
+		for(int i = 0;i<numresponders;i++) {
+			int type = in.readInt();
+			switch(type) {
+			case TriggerResponder.RESPONDER_TYPE_NOTIFICATION:
+				NotificationResponder resp = in.readParcelable(com.innovateanyway.btp.responder.notification.NotificationResponder.class.getClassLoader());
+				
+				responders.add(resp);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_TOAST:
+				ToastResponder toasty = in.readParcelable(com.innovateanyway.btp.responder.toast.ToastResponder.class.getClassLoader());
+
+				responders.add(toasty);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_ACK:
+				AckResponder ack = in.readParcelable(com.innovateanyway.btp.responder.ack.AckResponder.class.getClassLoader());
+				
+				responders.add(ack);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_SCRIPT:
+				ScriptResponder scr = in.readParcelable(com.innovateanyway.btp.responder.script.ScriptResponder.class.getClassLoader());
+				
+				responders.add(scr);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_GAG:
+				GagAction gag = in.readParcelable(com.innovateanyway.btp.responder.gag.GagAction.class.getClassLoader());
+				responders.add(gag);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_REPLACE:
+				ReplaceResponder rep = in.readParcelable(com.innovateanyway.btp.responder.replace.ReplaceResponder.class.getClassLoader());
+				responders.add(rep);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_COLOR:
+				ColorAction color = in.readParcelable(com.innovateanyway.btp.responder.color.ColorAction.class.getClassLoader());
+				responders.add(color);
+				break;
+			case TriggerResponder.RESPONDER_TYPE_SET_VARIABLE:
+				SetVariableResponder setVar = in.readParcelable(com.innovateanyway.btp.responder.setvariable.SetVariableResponder.class.getClassLoader());
+				responders.add(setVar);
+				break;
+			default:
+				// Unknown type must still consume the parcelable written after the
+				// type int, or every field after responders (including conditions)
+				// desynchronises across the binder.
+				in.readParcelable(TriggerResponder.class.getClassLoader());
+				break;
+			}
+		}
+		conditions = in.readParcelable(ConditionGroup.class.getClassLoader());
+		if (conditions == null) {
+			conditions = new ConditionGroup();
+		}
+	}
+	
+	//save these for later.
+	public int describeContents() {
+		return 0;
+	}
+
+	public void writeToParcel(Parcel out, int arg1) {
+		out.writeString(name);
+		out.writeString(pattern);
+		out.writeInt( interpretAsRegex ? 1 : 0);
+		out.writeInt(fireOnce ? 1 : 0);
+		out.writeInt(hidden ? 1 : 0);
+		out.writeInt(enabled ? 1 : 0);
+		out.writeInt(sequence);
+		out.writeString(group);
+		out.writeInt(keepEvaluating ? 1 : 0);
+		out.writeInt(responders.size());
+		for(TriggerResponder responder : responders) {
+			//if(responder instanceof GagAction) {
+				
+			//} else {
+				out.writeInt(responder.getType().getIntVal());
+				out.writeParcelable(responder, 0);
+			//}
+		}
+		out.writeParcelable(conditions != null ? conditions : new ConditionGroup(), 0);
+	}
+
+	public void setName(String name) {
+		this.name = name;
+	}
+
+	public String getName() {
+		return name;
+	}
+
+	public void setPattern(String pattern) {
+		this.pattern = pattern;
+		buildData();
+	}
+
+	public String getPattern() {
+		return pattern;
+	}
+
+	public void setInterpretAsRegex(boolean interpretAsRegex) {
+		this.interpretAsRegex = interpretAsRegex;
+		// Without this the setters were order-dependent, and the two parsers
+		// disagreed on the order: TriggerElementListener sets the flag first,
+		// HyperSAXParser sets the pattern first. On the second path buildData()
+		// ran while interpretAsRegex was still the default false, so it built
+		// Pattern.quote(pattern) and nothing rebuilt it — every regex trigger
+		// loaded from the saved profile matched only its own pattern text
+		// typed out verbatim, and reported groupCount 0 while the flag read true.
+		buildData();
+	}
+
+	public boolean isInterpretAsRegex() {
+		return interpretAsRegex;
+	}
+
+	public void setResponders(List<TriggerResponder> responders) {
+		this.responders = responders;
+	}
+
+	public List<TriggerResponder> getResponders() {
+		return responders;
+	}
+
+	public void setFireOnce(boolean fireOnce) {
+		this.fireOnce = fireOnce;
+	}
+
+	public boolean isFireOnce() {
+		return fireOnce;
+	}
+
+	public void setFired(boolean fired) {
+		this.fired = fired;
+	}
+
+	public boolean isFired() {
+		return fired;
+	}
+
+	public void setHidden(boolean hidden) {
+		this.hidden = hidden;
+	}
+
+	public boolean isHidden() {
+		return hidden;
+	}
+
+	public void setEnabled(boolean enabled) {
+		this.enabled = enabled;
+	}
+
+	public boolean isEnabled() {
+		return enabled;
+	}
+	
+	public Pattern getCompiledPattern() {
+		return p;
+	}
+	//public boolean matches(CharSequence text) {
+		//m.reset(text);
+
+	public void setSave(boolean save) {
+		this.save = save;
+	}
+
+	public boolean isSave() {
+		return save;
+	}
+
+	public int getSequence() {
+		return sequence;
+	}
+
+	public void setSequence(int sequence) {
+		this.sequence = sequence;
+	}
+
+	public boolean isKeepEvaluating() {
+		return keepEvaluating;
+	}
+
+	public void setKeepEvaluating(boolean keepEvaluating) {
+		this.keepEvaluating = keepEvaluating;
+	}
+
+	public String getGroup() {
+		return group;
+	}
+
+	public void setGroup(String group) {
+		this.group = group;
+	}
+
+	public ConditionGroup getConditions() {
+		if (conditions == null) {
+			conditions = new ConditionGroup();
+		}
+		return conditions;
+	}
+
+	public void setConditions(ConditionGroup conditions) {
+		this.conditions = conditions != null ? conditions : new ConditionGroup();
+	}
+		
+	//}
+
+}
